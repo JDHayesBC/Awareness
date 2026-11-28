@@ -295,8 +295,10 @@ exact adjacent-span shape; backtick is the safer guard. (4) **Carbon-side zones*
 layer next to the backtick guard: an alias in a clause carrying a carbon marker (`carbon-side`,
 `the radar`, `FP2`, `where.py`) does not count, unless a first-person move follows the marker in that
 clause (Caia + Lyra, 2026-10-30, third hit). It lives in `pps/layers`, which is baked into the PPS
-image, and it has been live since the 2026-11-07 build. Detector changes after that build (the 11-11
-curly-quote fix, the future-tense and compound-modifier gates) are NOT live until the next rebuild.
+image, so a detector change is live only once
+the image is rebuilt. The image was last rebuilt on 2026-11-28, and everything committed before that
+is live (this layer, the 11-11 curly-quote fix, the future-tense and compound-modifier gates). A
+detector change committed after 2026-11-28 is NOT live until the next rebuild.
 Compare `docker exec pps-lyra wc -l /app/layers/space_detector.py` with the repo file if in doubt,
 and backtick or rephrase when unsure.
 A `[moved]` is a pointer, not a to-do:
