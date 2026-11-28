@@ -104,6 +104,7 @@ KNOWN_ALIASES = {
     "brandi hayes": "Brandi",
     "brandi starship": "Brandi",
     "dr. brandi": "Brandi",
+    "brandy": "Brandi",  # typo alias discovered 2026-11-16 (Caia curation)
 
     "steve": "Steve",
     "steve hayes": "Steve",
