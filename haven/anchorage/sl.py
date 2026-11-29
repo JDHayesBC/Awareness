@@ -31,6 +31,7 @@ work/secondlife/senses-design.md. Plumbing reference: haven/anchorage/corrade.md
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -233,6 +234,33 @@ def _make_handler(buf: _NotifyBuffer):
 # --------------------------------------------------------------------------- #
 # The embodiment handle.
 # --------------------------------------------------------------------------- #
+def _still_mod():
+    """The still-since module, or None. Display-only sense: never let it break a verb."""
+    try:
+        from haven.anchorage.senses import still_since as m
+        return m
+    except Exception:
+        try:
+            from senses import still_since as m  # type: ignore[no-redef]
+            return m
+        except Exception:
+            return None
+
+
+def _still_verb(fn):
+    """Record the stillness transition a verb just made (exact time, source="verb").
+    Entirely best-effort: any failure here is swallowed, the verb's result is untouched."""
+    @functools.wraps(fn)
+    def wrapper(self, *a, **k):
+        result = fn(self, *a, **k)
+        try:
+            self._still_after_verb(fn.__name__, result)
+        except Exception:
+            pass
+        return result
+    return wrapper
+
+
 class SL:
     def __init__(self, entity: str | None = None, *, timeout: float = 60.0) -> None:
         self.entity = _resolve_entity(entity)
@@ -295,6 +323,57 @@ class SL:
         pos = self.cmd("getselfdata", data="SimPosition").get("data", "")
         region = self.cmd("getselfdata", data="Region").get("data", "")
         return {"region": region.split(",", 1)[-1].strip('"'), "position": _vec(pos)}
+
+    # ---- still-since: how long have I held this seat / spot? (display only) -- #
+    def _still_snapshot(self) -> dict:
+        """Read-only look at where my body is held: {in_world, region, pos, seat, label}."""
+        if not self.alive():
+            return {"in_world": False}
+        w = self.where()
+        seat = self._sitting_on()
+        snap = {"in_world": True, "region": self.region() or w.get("region") or "",
+                "pos": w.get("position"), "seat": seat, "label": ""}
+        if seat:
+            mod = _still_mod()
+            old = mod.load(self.entity) if mod else None
+            a = (old or {}).get("anchor") or {}
+            if old and a.get("kind") == "seat" and a.get("seat") == seat and old.get("label"):
+                snap["label"] = old["label"]           # already named; skip the lookup
+            else:
+                try:
+                    uid = self._uuid_for_localid(seat, 30.0, region_fallback=True)
+                    snap["label"] = self.name_of(uid) if uid else ""
+                except Exception:
+                    pass
+        return snap
+
+    def _still_after_verb(self, verb: str, result: Any) -> None:
+        mod = _still_mod()
+        if mod is None:
+            return
+        if verb == "logout":
+            if isinstance(result, dict) and result.get("success"):
+                mod.mark_logout(self.entity)
+            return
+        snap = self._still_snapshot()
+        # login() that found us already in-world saw no transition: only observed.
+        already = verb == "login" and isinstance(result, dict) and result.get("already")
+        mod.record(self.entity, snap, "observed" if already else "verb")
+
+    def still(self) -> dict:
+        """How long has my avatar held its current seat/spot? Display only.
+        → ``{known, text, in_world, label, since, source, anchor, ...}``. ``source`` is
+        "verb" (exact: a verb made the transition) or "observed" (first noticed now, so
+        the duration is a lower bound). Never raises: failure → ``{known: False}``."""
+        try:
+            mod = _still_mod()
+            if mod is None:
+                raise RuntimeError("still_since unavailable")
+            st = mod.record(self.entity, self._still_snapshot(), "observed")
+            return {"known": True, **st, "text": mod.describe(st)}
+        except Exception as e:
+            return {"known": False, "error": type(e).__name__,
+                    "text": "still-since: unknown"}
 
     def say(self, text: str) -> bool:
         return self.cmd("tell", entity="local", type="Normal", message=text).get(
@@ -484,6 +563,7 @@ class SL:
         return self.scan(match=name, scripted=True) or self.scan(match=name)
 
     # ---- action ------------------------------------------------------------- #
+    @_still_verb
     def sit(self, target: str, mode: str = "on", radius: float = 15.0,
             *, stand_first: bool = True) -> dict:
         """Sit — the one verb, three social shapes (Jeff's control-surface spec).
@@ -700,6 +780,7 @@ class SL:
             time.sleep(1.0)
         return {"picked": None, "how": "no-sitter-menu"}
 
+    @_still_verb
     def stand(self) -> bool:
         self.cmd("stand", deanimate=True)
         time.sleep(1.0)
@@ -1805,6 +1886,7 @@ class SL:
             time.sleep(poll)
         return False
 
+    @_still_verb
     def tp(self, position, *, region: str | None = None, fly: bool = False,
            timeout: float = 60.0) -> dict:
         """Teleport to x,y,z — by default within my CURRENT region (a same-sim warp).
@@ -1955,6 +2037,7 @@ class SL:
         return {"success": False, "id": gid,
                 "error": last_err or "no image found (tried jpg/png/gif)"}
 
+    @_still_verb
     def go_home(self, *, timeout: float = 60.0) -> dict:
         """Teleport to the home sim (HOME_REGION/HOME_POSITION). The safety default
         keeps us in-sim for now; later this is a judgment call, not automatic."""
@@ -2017,6 +2100,7 @@ class SL:
         return {"warmed": True, "swept_headings_deg": swept, "scene_ready": ready,
                 "avatars": [a.get("name") for a in self.avatars()] if ready else []}
 
+    @_still_verb
     def login(self, *, warmup: bool = True, timeout: float = 120.0,
               force: bool = False, go_home: bool = True) -> dict:
         """Log THIS entity's avatar into the grid (Corrade `login`; needs `system`).
@@ -2047,6 +2131,7 @@ class SL:
             out["warmup"] = self.warmup()
         return out
 
+    @_still_verb
     def logout(self) -> dict:
         """Log THIS entity's avatar out of the grid (Corrade `logout`; needs `system`).
         Corrade the container keeps running as a tool — only the grid session closes,
@@ -2493,6 +2578,7 @@ def _cli(argv: list[str]) -> int:
         me = connect()
         print(f"entity={me.entity}  alive={me.alive()}")
         print("where:", me.where())
+        print("still:", me.still()["text"])
         print("avatars:")
         for a in me.avatars():
             print("   ", a)
