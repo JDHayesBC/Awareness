@@ -145,6 +145,17 @@ def _forward(tool_name: str, arguments: dict[str, Any]) -> list[TextContent]:
         return [TextContent(type="text", text=data.get("error", "Authentication failed"))]
 
     if response.status_code == 404:
+        # A handler can use 404 for "data not found"; only FastAPI's default
+        # detail (or a non-JSON body) means the route itself is missing.
+        detail = None
+        try:
+            body = response.json()
+            if isinstance(body, dict):
+                detail = body.get("detail")
+        except Exception:
+            pass
+        if isinstance(detail, str) and detail and detail != "Not Found":
+            return [TextContent(type="text", text=f"{tool_name}: {detail}")]
         return [TextContent(type="text", text=f"Tool '{tool_name}' not found on HTTP server")]
 
     if not response.ok:
