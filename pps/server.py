@@ -69,8 +69,12 @@ ENTITY_TOKEN = _read_entity_token()
 server = Server("pattern-persistence-system")
 
 
-# Tools that use GET (no body, no side effects)
-_GET_ONLY_TOOLS = {"pps_health", "summary_stats", "graphiti_ingestion_stats"}
+# Tools that use GET (no body, no side effects, no token)
+_GET_ONLY_TOOLS = {"pps_health"}
+
+# Tools that now go by POST (token in body) but must fall back to the old
+# plain GET when an older server image answers 405.
+_POST_WITH_GET_FALLBACK = {"summary_stats", "graphiti_ingestion_stats"}
 
 # Tools that need extended timeout (long-running operations)
 _LONG_RUNNING_TOOLS = {"ingest_batch_to_graphiti", "tech_ingest", "summarize_messages", "texture_explore"}
@@ -119,6 +123,12 @@ def _forward(tool_name: str, arguments: dict[str, Any]) -> list[TextContent]:
             response = requests.get(url, timeout=timeout)
         else:
             response = requests.post(url, json=arguments, timeout=timeout)
+            if response.status_code == 405 and tool_name in _POST_WITH_GET_FALLBACK:
+                # TRANSITION(status-post): remove after the PPS image rebuild
+                # Old server has no POST route here; retry exactly the old way.
+                # The old way sent NO token (this proxy never put one in the
+                # URL), so the fallback must not start doing so.
+                response = requests.get(url, timeout=timeout)
     except requests.exceptions.ConnectionError:
         return [TextContent(
             type="text",

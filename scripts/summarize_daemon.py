@@ -109,11 +109,20 @@ def get_token(token_file: str) -> str:
 
 async def check_unsummarized_count(client: httpx.AsyncClient, pps_url: str, token: str) -> int:
     """Check how many unsummarized messages an entity has."""
-    resp = await client.get(
+    # POST keeps the token out of the URL (and so out of access logs).
+    resp = await client.post(
         f"{pps_url}/tools/summary_stats",
-        params={"token": token},
+        json={"token": token},
         timeout=15.0,
     )
+    if resp.status_code == 405:
+        # TRANSITION(status-post): remove after the PPS image rebuild
+        # An older server has only the GET route; retry the old way, once.
+        resp = await client.get(
+            f"{pps_url}/tools/summary_stats",
+            params={"token": token},
+            timeout=15.0,
+        )
     resp.raise_for_status()
     data = resp.json()
     # summary_stats returns "unsummarized_messages" (not "unsummarized_count")

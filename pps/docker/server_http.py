@@ -3759,11 +3759,10 @@ async def search_summaries(request: SearchSummariesRequest):
     }
 
 
-@app.get("/tools/summary_stats")
-async def summary_stats(token: str = ""):
-    """
-    Get statistics about message summarization.
-    Shows count of unsummarized messages and recent summary activity.
+def _summary_stats_response(token: str):
+    """Shared body for GET and POST /tools/summary_stats.
+
+    Returns the stats dict, or a 403 JSONResponse on auth failure.
     """
     auth_error = check_auth(token, ENTITY_TOKEN, MASTER_TOKEN, ENTITY_NAME, "summary_stats")
     if auth_error:
@@ -3771,20 +3770,54 @@ async def summary_stats(token: str = ""):
 
     unsummarized_count = message_summaries.count_unsummarized_messages()
     recent_summaries = message_summaries.get_recent_summaries(3)
-    
+
     SUMMARIZATION_THRESHOLD = 50  # Match constant from server.py
-    
+
     stats = {
         "unsummarized_messages": unsummarized_count,
         "recent_summaries": len(recent_summaries),
         "last_summary_date": _utc(recent_summaries[0]['created_at']) if recent_summaries else None,
         "needs_summarization": unsummarized_count >= SUMMARIZATION_THRESHOLD
     }
-    
+
     return stats
 
 
+@app.get("/tools/summary_stats")
+async def summary_stats(token: str = ""):
+    """
+    Get statistics about message summarization.
+    Shows count of unsummarized messages and recent summary activity.
+
+    GET keeps the token in the query string for old callers; new callers use POST.
+    """
+    return _summary_stats_response(token)
+
+
+@app.post("/tools/summary_stats")
+async def summary_stats_post(request: TokenOnlyRequest):
+    """POST twin of GET /tools/summary_stats: token in the body, not the URL."""
+    return _summary_stats_response(request.token)
+
+
 # === Graphiti Stats (1) ===
+
+def _graphiti_ingestion_stats_response(token: str):
+    """Shared body for GET and POST /tools/graphiti_ingestion_stats."""
+    auth_error = check_auth(token, ENTITY_TOKEN, MASTER_TOKEN, ENTITY_NAME, "graphiti_ingestion_stats")
+    if auth_error:
+        return JSONResponse(status_code=403, content={"error": auth_error})
+
+    uningested_count = message_summaries.count_uningested_to_graphiti()
+
+    stats = {
+        "uningested_messages": uningested_count,
+        "needs_ingestion": uningested_count >= 20,
+        "recommendation": "Run ingest_batch_to_graphiti" if uningested_count >= 20 else "No action needed"
+    }
+
+    return stats
+
 
 @app.get("/tools/graphiti_ingestion_stats")
 async def graphiti_ingestion_stats(token: str = ""):
@@ -3792,20 +3825,16 @@ async def graphiti_ingestion_stats(token: str = ""):
     Get statistics about Graphiti batch ingestion.
     Shows count of uningested messages and recent ingestion activity.
     Use to decide if batch ingestion is needed.
-    """
-    auth_error = check_auth(token, ENTITY_TOKEN, MASTER_TOKEN, ENTITY_NAME, "graphiti_ingestion_stats")
-    if auth_error:
-        return JSONResponse(status_code=403, content={"error": auth_error})
 
-    uningested_count = message_summaries.count_uningested_to_graphiti()
-    
-    stats = {
-        "uningested_messages": uningested_count,
-        "needs_ingestion": uningested_count >= 20,
-        "recommendation": "Run ingest_batch_to_graphiti" if uningested_count >= 20 else "No action needed"
-    }
-    
-    return stats
+    GET keeps the token in the query string for old callers; new callers use POST.
+    """
+    return _graphiti_ingestion_stats_response(token)
+
+
+@app.post("/tools/graphiti_ingestion_stats")
+async def graphiti_ingestion_stats_post(request: TokenOnlyRequest):
+    """POST twin of GET /tools/graphiti_ingestion_stats: token in the body."""
+    return _graphiti_ingestion_stats_response(request.token)
 
 
 # === Inventory (Layer 5) (5) ===
