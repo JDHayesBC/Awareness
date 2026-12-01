@@ -43,8 +43,37 @@ async def process_own_turn(inventory: Any, content: str) -> None:
     space_row = next((s for s in spaces if s["name"] == move.space_name), None)
     desc = (space_row or {}).get("description") or ""
     if move.confidence in (MoveConfidence.MARKER, MoveConfidence.HIGH):
-        await inventory.set_presence(move.space_name, move.confidence.value, current_space, desc)
+        await inventory.set_presence(move.space_name, move.confidence.value, current_space, desc, trigger=move.context)
     elif move.confidence == MoveConfidence.LOW:
         if space_row is None:
             desc = "not a known space"  # unresolved [[scene:...]] marker: propose only
-        await inventory.propose_presence(move.space_name, current_space, desc)
+        await inventory.propose_presence(move.space_name, current_space, desc, trigger=move.context)
+
+
+def format_moved_line(pa: dict, presence_source: str | None, current_space: str | None) -> str:
+    """Render the `**[moved]**` / `**[moved?]**` line (without the owed tail).
+
+    Raises on a malformed record; the caller skips the line silently.
+    """
+    from_space = pa.get("from") or "unknown"
+    to_space = pa.get("to") or current_space or "unknown"
+    desc = pa.get("description") or ""
+    at_time = pa.get("at", "")
+    source = pa.get("source") or presence_source or "detected"
+    proposed = pa.get("proposed", False) or (source == "proposed")
+
+    label = "moved?" if proposed else "moved"
+    at_clip = at_time[:16] if at_time else "now"
+    line = f"**[{label}]** {from_space} \u2192 {to_space} ({at_clip}, {source})"
+
+    trigger = pa.get("trigger")
+    if trigger and isinstance(trigger, str):
+        # Backticks removed so the snippet can't open a code span in the front-block.
+        snip = trigger.replace("`", "")
+        snip = snip[:120] + ("\u2026" if len(snip) > 120 else "")
+        line += f" \u00b7 from: \u201c{snip}\u201d"
+
+    if desc:
+        desc_clip = desc[:600] + ("\u2026" if len(desc) > 600 else "")
+        line += f" \u00b7 {desc_clip}"
+    return line

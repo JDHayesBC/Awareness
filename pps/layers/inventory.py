@@ -32,6 +32,13 @@ InventoryCategory = Literal[
 ]
 
 
+def _clean_trigger(trigger: Optional[str]) -> str:
+    """Collapse whitespace runs and clip to 160 chars; '' when absent/empty."""
+    if not trigger or not isinstance(trigger, str):
+        return ""
+    return " ".join(trigger.split())[:160]
+
+
 class InventoryLayer(PatternLayer):
     """
     Layer 5: Inventory
@@ -645,6 +652,7 @@ class InventoryLayer(PatternLayer):
         source: str,
         from_space: Optional[str] = None,
         description: Optional[str] = None,
+        trigger: Optional[str] = None,
     ) -> bool:
         """
         Update entity_presence with a new current_space.
@@ -662,6 +670,7 @@ class InventoryLayer(PatternLayer):
             source: One of 'detected', 'marker', 'enter_space', 'manual', 'proposed'.
             from_space: Previous space name, if known.
             description: Space description to include in pending_arrival, if known.
+            trigger: Sentence snippet that set off the detector, stored as pa["trigger"].
 
         Returns:
             True on success.
@@ -692,6 +701,9 @@ class InventoryLayer(PatternLayer):
                 }
                 if description:
                     pa["description"] = description
+                _trig = _clean_trigger(trigger)
+                if _trig:
+                    pa["trigger"] = _trig
                 if source == "proposed":
                     pa["proposed"] = True
                 pending = json.dumps(pa)
@@ -725,6 +737,7 @@ class InventoryLayer(PatternLayer):
         space_name: str,
         from_space: Optional[str] = None,
         description: Optional[str] = None,
+        trigger: Optional[str] = None,
     ) -> bool:
         """
         Record a LOW-confidence guess: writes ONLY pending_arrival (proposed=true).
@@ -741,6 +754,9 @@ class InventoryLayer(PatternLayer):
                 "proposed": True,
                 "source": "proposed",
             }
+            _trig = _clean_trigger(trigger)
+            if _trig:
+                pa["trigger"] = _trig
             with sqlite3.connect(self.db_path) as conn:
                 # Never overwrite an unresolved REAL pending: the chain gate
                 # would silently vanish when a LOW fires mid-chain.

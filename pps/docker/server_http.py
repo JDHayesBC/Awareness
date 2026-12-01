@@ -400,6 +400,7 @@ from layers.crystallization import CrystallizationLayer
 from layers.message_summaries import MessageSummariesLayer
 from layers.unified_tracer import UnifiedTracer
 from layers.inventory import InventoryLayer
+from layers.scene_sense import format_moved_line
 
 # Import Tech RAG layer (Layer 6) if available
 try:
@@ -1929,26 +1930,10 @@ async def ambient_recall(request: AmbientRecallRequest):
         if pending_raw:
             try:
                 pa = json.loads(pending_raw) if isinstance(pending_raw, str) else pending_raw
-                from_space = pa.get("from") or "unknown"
-                to_space = pa.get("to") or current_space or "unknown"
-                desc = pa.get("description") or ""
-                at_time = pa.get("at", "")
-                _source = pa.get("source") or presence.get("source", "detected")
-                proposed = pa.get("proposed", False) or (_source == "proposed")
-
-                label = "moved?" if proposed else "moved"
-                at_clip = at_time[:16] if at_time else "now"
-                if desc:
-                    desc_clip = desc[:600] + ("…" if len(desc) > 600 else "")
-                    moved_line = (
-                        f"**[{label}]** {from_space} → {to_space} "
-                        f"({at_clip}, {_source}) · {desc_clip}"
-                    )
-                else:
-                    moved_line = (
-                        f"**[{label}]** {from_space} → {to_space} "
-                        f"({at_clip}, {_source})"
-                    )
+                proposed = pa.get("proposed", False) or (
+                    (pa.get("source") or presence.get("source", "detected")) == "proposed"
+                )
+                moved_line = format_moved_line(pa, presence.get("source", "detected"), current_space)
                 formatted_lines.append(moved_line + (owed_tail if not proposed else ""))
             except Exception:
                 pass  # malformed pending_arrival — skip the [moved] line silently
