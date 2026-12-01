@@ -1221,14 +1221,21 @@ async def list_tools() -> list[Tool]:
             description=(
                 "Import a space from a mirror file into the canonical store. "
                 "Explicit import only — never auto-triggered. "
-                "Parses the mirror file, writes to store, and re-exports."
+                "Parses the mirror file, writes to store, and re-exports. "
+                "file_path accepts: the container path (/app/entity/inventory_mirror/spaces/x.md), "
+                "a host path containing /entities/<this entity>/, a path relative to the entity "
+                "folder (inventory_mirror/spaces/x.md), or a bare space name (x). Paths outside "
+                "this entity's folder are rejected. On failure the result carries an 'error' reason."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "file_path": {
                         "type": "string",
-                        "description": "Path to the mirror file to import"
+                        "description": (
+                            "Mirror file: container path, host path under /entities/<this entity>/, "
+                            "path relative to the entity folder, or a bare space name"
+                        )
                     },
                     "token": TOKEN_PARAM_SCHEMA
                 },
@@ -1239,14 +1246,22 @@ async def list_tools() -> list[Tool]:
             name="import_item_from_file",
             description=(
                 "Import an inventory item from a mirror file into the canonical store. "
-                "Explicit import only — never auto-triggered."
+                "Explicit import only — never auto-triggered. "
+                "file_path accepts: the container path, a host path containing "
+                "/entities/<this entity>/, a path relative to the entity folder "
+                "(inventory_mirror/<category>/x.md), or a bare item name (resolved to "
+                "inventory_mirror/<category>/<name>.md). Paths outside this entity's folder "
+                "are rejected. On failure the result carries an 'error' reason."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "file_path": {
                         "type": "string",
-                        "description": "Path to the mirror file to import"
+                        "description": (
+                            "Mirror file: container path, host path under /entities/<this entity>/, "
+                            "path relative to the entity folder, or a bare item name"
+                        )
                     },
                     "category": {
                         "type": "string",

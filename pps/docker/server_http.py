@@ -3379,8 +3379,12 @@ async def import_space_from_file_endpoint(request: ImportSpaceFromFileRequest):
         return JSONResponse(status_code=403, content={"error": auth_error})
     if not request.file_path:
         raise HTTPException(status_code=400, detail="file_path is required")
-    success = await inventory.import_space_from_file(request.file_path)
-    return {"success": success}
+    success, error = await inventory.import_space_from_file_detailed(
+        request.file_path, entity_name=ENTITY_NAME
+    )
+    if not success:
+        return {"success": False, "error": error or "import failed"}
+    return {"success": True}
 
 
 @app.post("/tools/import_item_from_file")
@@ -3391,8 +3395,12 @@ async def import_item_from_file_endpoint(request: ImportItemFromFileRequest):
         return JSONResponse(status_code=403, content={"error": auth_error})
     if not request.file_path or not request.category:
         raise HTTPException(status_code=400, detail="file_path and category are required")
-    success = await inventory.import_item_from_file(request.file_path, request.category)
-    return {"success": success}
+    success, error = await inventory.import_item_from_file_detailed(
+        request.file_path, request.category, entity_name=ENTITY_NAME
+    )
+    if not success:
+        return {"success": False, "error": error or "import failed"}
+    return {"success": True}
 
 
 @app.post("/tools/backfill_inventory_mirrors")

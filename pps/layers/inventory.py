@@ -39,6 +39,72 @@ def _clean_trigger(trigger: Optional[str]) -> str:
     return " ".join(trigger.split())[:160]
 
 
+def resolve_import_path(
+    file_path: str,
+    entity_path: Path,
+    entity_name: Optional[str] = None,
+    category: Optional[str] = None,
+) -> tuple[Optional[Path], Optional[str]]:
+    """Resolve a caller-supplied import path to a file inside this entity folder.
+
+    Accepts the container path (under entity_path), a host path containing
+    ``/entities/<entity_name>/`` (the part after it is mapped onto entity_path),
+    a path relative to the entity folder, or a bare name (-> inventory_mirror/
+    <category>/<slug>.md). Returns ``(path, None)`` or ``(None, reason)``.
+    The result is always inside entity_path; a host path under another entity's
+    folder, or any ``..`` escape, is rejected.
+    """
+    raw = (file_path or "").strip()
+    if not raw:
+        return None, "file_path is empty"
+    root = Path(os.path.normpath(str(entity_path)))
+    name = entity_name or root.name
+    norm = os.path.normpath(raw)
+
+    def inside(p: Path) -> bool:
+        try:
+            p.resolve().relative_to(root.resolve())
+            return True
+        except ValueError:
+            return False
+
+    if os.path.isabs(norm):
+        cand = Path(norm)
+        if inside(cand):
+            return cand, None
+        parts = Path(norm).parts
+        if "entities" in parts[:-1]:
+            i = parts.index("entities")
+            if i + 1 < len(parts) - 1:
+                if parts[i + 1] != name:
+                    return None, (
+                        f"path points into another entity's folder "
+                        f"('{parts[i + 1]}'); this server only imports from '{name}': {raw}"
+                    )
+                return _check_inside(root.joinpath(*parts[i + 2:]), root, raw)
+        return None, f"path is outside this entity's folder ({root}): {raw}"
+
+    # Relative. Escapes show up as a leading '..' after normalization.
+    if norm == ".." or norm.startswith(".." + os.sep):
+        return None, f"path escapes the entity folder via '..': {raw}"
+    if os.sep not in norm and "/" not in norm:
+        # Bare name: look it up in the mirror for this category.
+        if not category:
+            category = "spaces"
+        stem = norm[:-3] if norm.endswith(".md") else norm
+        slug = InventoryLayer._slug(None, stem)  # _slug never touches self
+        return _check_inside(root / "inventory_mirror" / category / f"{slug}.md", root, raw)
+    return _check_inside(root / norm, root, raw)
+
+
+def _check_inside(cand: Path, root: Path, raw: str) -> tuple[Optional[Path], Optional[str]]:
+    try:
+        cand.resolve().relative_to(root.resolve())
+    except ValueError:
+        return None, f"path resolves outside this entity's folder: {raw}"
+    return cand, None
+
+
 class InventoryLayer(PatternLayer):
     """
     Layer 5: Inventory
@@ -956,23 +1022,42 @@ class InventoryLayer(PatternLayer):
 
         return fields
 
-    async def import_space_from_file(self, file_path: str) -> bool:
-        """
-        Explicit import: parse mirror file → write canonical store → re-export.
-        Never auto-triggered; called only on explicit request.
-        """
+    def _resolve_and_parse(
+        self, file_path: str, category: str, entity_name: Optional[str]
+    ) -> tuple[Optional[dict], Optional[str]]:
+        """Resolve the caller's path, then parse it. Returns (fields, error)."""
+        path, err = resolve_import_path(file_path, self.entity_path, entity_name, category)
+        if err:
+            return None, err
+        if not path.exists():
+            return None, f"file not found: {path}"
+        if not path.is_file():
+            return None, f"not a file: {path}"
         try:
-            fields = self._import_from_mirror(Path(file_path))
+            return self._import_from_mirror(path), None
+        except Exception as e:
+            return None, f"could not parse mirror file {path}: {e}"
+
+    async def import_space_from_file_detailed(
+        self, file_path: str, entity_name: Optional[str] = None
+    ) -> tuple[bool, Optional[str]]:
+        """Like import_space_from_file but returns (ok, error_reason)."""
+        fields, err = self._resolve_and_parse(file_path, "spaces", entity_name)
+        if err:
+            return False, err
+        try:
             name = fields.get('name')
             if not name:
-                return False
+                return False, "mirror file has an empty 'name' field"
 
             # Write to canonical store
-            await self.add_space(
+            ok = await self.add_space(
                 name=name,
                 description=fields.get('description'),
                 emotional_quality=fields.get('emotional_quality'),
             )
+            if ok is False:
+                return False, f"store rejected space '{name}'"
             # aliases/house: absence (older mirror) or empty means "unchanged";
             # only a non-empty value is written, then the mirror is re-exported.
             updates = {k: fields[k] for k in ('aliases', 'house') if fields.get(k)}
@@ -985,20 +1070,29 @@ class InventoryLayer(PatternLayer):
                     row = conn.execute("SELECT * FROM spaces WHERE name = ?", (name,)).fetchone()
                     if row:
                         self._export_mirror("spaces", dict(row))
-            return True
-        except Exception:
-            return False
+            return True, None
+        except Exception as e:
+            return False, f"import failed: {e}"
 
-    async def import_item_from_file(self, file_path: str, category: str) -> bool:
+    async def import_space_from_file(self, file_path: str) -> bool:
         """
-        Explicit import for inventory items (clothing, food, etc.).
+        Explicit import: parse mirror file → write canonical store → re-export.
         Never auto-triggered; called only on explicit request.
         """
+        ok, _ = await self.import_space_from_file_detailed(file_path)
+        return ok
+
+    async def import_item_from_file_detailed(
+        self, file_path: str, category: str, entity_name: Optional[str] = None
+    ) -> tuple[bool, Optional[str]]:
+        """Like import_item_from_file but returns (ok, error_reason)."""
+        fields, err = self._resolve_and_parse(file_path, category, entity_name)
+        if err:
+            return False, err
         try:
-            fields = self._import_from_mirror(Path(file_path))
             name = fields.get('name')
             if not name:
-                return False
+                return False, "mirror file has an empty 'name' field"
 
             attrs = fields.get('attributes')
             if attrs and isinstance(attrs, str) and attrs not in ('{}', ''):
@@ -1016,9 +1110,17 @@ class InventoryLayer(PatternLayer):
                 description=fields.get('description'),
                 attributes=attrs,
             )
-            return True
-        except Exception:
-            return False
+            return True, None
+        except Exception as e:
+            return False, f"import failed: {e}"
+
+    async def import_item_from_file(self, file_path: str, category: str) -> bool:
+        """
+        Explicit import for inventory items (clothing, food, etc.).
+        Never auto-triggered; called only on explicit request.
+        """
+        ok, _ = await self.import_item_from_file_detailed(file_path, category)
+        return ok
 
     def mirror_orphans(self, category: str, row_names: Optional[list[str]] = None) -> list[str]:
         """Mirror files in a category with no matching store row, by slug.
