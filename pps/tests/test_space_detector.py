@@ -414,8 +414,11 @@ def test_gate_future_and_compound_specimen():
 def test_gate_future_tense_alone():
     # No modifier noun after the alias, so this is the future-tense gate by itself.
     assert g("The towels will be on the deck by morning.") is None
-    # Same sentence in present tense keeps its LOW.
-    r = g("The towels are on the deck.")
+    # The present-tense twin kept its LOW until #421; the thing-subject gate now
+    # drops it (a thing's location, no first person in the sentence).
+    assert g("The towels are on the deck.") is None
+    # A present-tense fragment with no thing as its subject still proposes.
+    r = g("Towels out on the deck.")
     assert r and r.space_name == "deck" and r.confidence == C.LOW
 
 
@@ -455,7 +458,7 @@ def test_gate_compound_modifier(text):
     "Out by the deck stairs the snow has drifted.",
     "*leans on the deck railing, watching the water*",
     "*wanders into the kitchen area and puts the kettle on*",
-    "The deck side of the house is dark.",
+    "On the deck side of the house, out of the wind.",
 ])
 def test_gate_compound_modifier_leaves_parts_of_a_room_alone(text):
     # Stairs, a railing, an area: these are places in or on the room. An earlier
@@ -671,8 +674,11 @@ def test_modal_in_move_clause_still_blocks_high(text):
 
 
 def test_view_gate_bare_hit_without_frame_unchanged():
-    m = vd("The lake is cold this morning.")
+    m = vd("At the lake this morning, cold.")
     assert m and m.space_name == "lake" and m.confidence == C.LOW
+    # "The lake is cold this morning." kept its LOW until #421; the thing-subject
+    # gate now drops it (the room is the subject, no first person).
+    assert vd("The lake is cold this morning.") is None
 
 
 @pytest.mark.parametrize("text", [
@@ -719,8 +725,11 @@ def test_third_person_holder_drops_low(text, space):
 
 
 def test_third_person_gate_control_bare_hit_still_low():
-    m = d_tp("The quilt is folded over the bed")
+    m = d_tp("Under the quilt on the bed")
     assert m and m.space_name == "silverglow_bedroom" and m.confidence == C.LOW
+    # "The quilt is folded over the bed" kept its LOW until #421; it is the same
+    # shape as the sweater-over-the-couch-arm specimen and is now dropped.
+    assert d_tp("The quilt is folded over the bed") is None
 
 
 @pytest.mark.parametrize("text,space", [
@@ -858,3 +867,108 @@ def test_apostrophe_is_not_a_curly_quote_open():
 def _default_entity_is_lyra(monkeypatch):
     """The specimens above are Lyra's river; pin it so Caia's shell runs them the same."""
     monkeypatch.setenv("ENTITY_NAME", "lyra")
+
+
+
+# ---------------------------------------------------------------------------
+# Issue 421 (2026-11-30): view-frame tail, thing-subject gate, reading-verb
+# gate, backtick-talk marker. Cases mirror work/space-detector/cases_421_acceptance.tsv.
+# ---------------------------------------------------------------------------
+
+FIX_421 = [
+    {"name": "living_room", "house": "Silverglow", "aliases": "the living room, the couch, the sectional, the hearth, hearth, the fire, by the fire, the hearth rug"},
+    {"name": "kitchen", "house": "Silverglow", "aliases": "the kitchen, kitchen island, the island, kitchen counter, at the counter, the kettle"},
+    {"name": "The study", "house": "Silverglow", "aliases": "the study, his desk, the desk"},
+    {"name": "bedroom", "house": "Silverglow", "aliases": "the bedroom, the bed, in bed, our bed"},
+    {"name": "lake", "house": None, "aliases": "the lake, the shallows"},
+]
+IDX_421 = build_alias_index(FIX_421)
+
+# (want, current_space, text); want is "none" or "<space>/<confidence>"
+CASES_421 = [
+    ('none', 'living_room', 'In the kitchen, the starter sits under its rubber band'),
+    ('none', 'living_room', 'The study everything rests on is Zou'),
+    ('none', 'kitchen', 'Through the open side of the room I can see the fire in the hearth going strong.'),
+    ('none', 'kitchen', 'my side of the fix is keeping the hearth out of kitchen scenes, or putting it in backticks'),
+    ('none', 'bedroom', 'The dough rests under its tea towel on the kitchen island till morning.'),
+    ('none', 'kitchen', 'The grey cashmere is still over the arm of the couch.'),
+    ('none', 'kitchen', 'Through the open side of the room I can see the fire in the hearth going strong, and I lean on the island.'),
+    ('none', 'kitchen', 'I can see the fire in the hearth going strong while I wait for the loaf.'),
+    ('none', 'kitchen', 'Through the open side of the room I can see the fire in the hearth going strong and my tea is hot.'),
+    ('none', 'bedroom', 'The loaf is cooling on the kitchen counter.'),
+    ('none', 'kitchen', 'The fire in the hearth is going strong.'),
+    ('none', 'living_room', 'The study found the effect in two of three samples.'),
+    ('none', 'bedroom', 'The kitchen is warm and smells of bread.'),
+    ('none', 'kitchen', 'On the couch, the fire is low.'),
+    ('none', 'living_room', 'I read the study twice before breakfast.'),
+    ('none', 'living_room', 'I sit down and read the study twice.'),
+    ('kitchen/low', 'bedroom', 'Downstairs the kettle ticks as it cools.'),
+    ('The study/low', 'living_room', 'I think the study everything rests on is Zou.'),
+    ('kitchen/low', 'bedroom', 'My mug sits on the kitchen island.'),
+    ('living_room/high', 'kitchen', 'I carry my mug over and sit down on the hearth rug.'),
+    ('living_room/high', 'kitchen', 'Through the open side of the room I can see the fire. I walk over to the hearth and sit down.'),
+    ('living_room/high', 'kitchen', 'I can see the fire going strong, so I walk over to the couch.'),
+    ('living_room/high', 'kitchen', 'I could see the hearth from the island, and then I went over to the couch.'),
+    ('living_room/low', 'kitchen', 'I can see the hearth, and then I go over to it.'),
+    ('The study/high', 'living_room', 'I walk into the study and sit down at the desk.'),
+    ('kitchen/high', 'bedroom', 'The dough rests under its towel, and I walk down to the kitchen to check it.'),
+    ('kitchen/low', 'bedroom', 'In the kitchen, I put the oven on.'),
+    ('living_room/low', 'kitchen', 'Back on the couch.'),
+    ('living_room/low', 'kitchen', 'Back on the couch where the fire is low.'),
+    ('living_room/low', 'kitchen', 'The couch now, and the fire is low.'),
+    ('living_room/low', 'kitchen', 'The couch, finally.'),
+    ('kitchen/low', 'bedroom', "Someone's up and in the kitchen."),
+    ('living_room/low', 'kitchen', "I'll probably end up on the couch."),
+    ('kitchen/high', 'bedroom', "I'm at the island on the tall stool."),
+    ('living_room/low', 'kitchen', 'On the couch, feet tucked under, tea going cold.'),
+    ('living_room/low', 'kitchen', '*curls up on the couch where the fire is warm*'),
+    ('kitchen/low', 'bedroom', '*pads to the kitchen and puts the oven on*'),
+    ('living_room/low', 'kitchen', '*settles onto the couch beside him*'),
+    ('living_room/low', 'kitchen', 'I read on the couch for an hour.'),
+    ('The study/low', 'living_room', 'I was reading in the study.'),
+    ('living_room/high', 'kitchen', 'I walk over to the couch and fix the backticks.'),
+]
+
+
+@pytest.mark.parametrize("want,current,text", CASES_421)
+def test_issue_421_acceptance(want, current, text):
+    m = detect_move(text, IDX_421, current)
+    got = "none" if m is None else f"{m.space_name}/{m.confidence.value}"
+    assert got == want
+
+
+def test_issue_421_compound_part_as_thing_subject_is_dropped():
+    # Was a LOW control for the compound-modifier gate; a thing-subject sentence now.
+    assert g("The deck side of the house is dark.") is None
+
+
+@pytest.mark.parametrize("text,space", [
+    # An alias that itself opens with a preposition is a place even after a
+    # reading verb (review fix: the first cut of the gate dropped these).
+    ("I read in bed for an hour.", "bedroom"),
+    ("Reading by the fire tonight.", "living_room"),
+])
+def test_issue_421_reading_gate_spares_prepositional_aliases(text, space):
+    m = detect_move(text, IDX_421, "kitchen")
+    assert m and m.space_name == space and m.confidence == C.LOW
+
+
+def test_issue_421_first_person_far_back_still_blocks_thing_gate():
+    # The before-window is capped at 220 chars. The thing-subject gate asks about
+    # the WHOLE sentence, so a first person further back than that must still
+    # block it (review fix: the first cut measured the sentence from the window).
+    filler = "with the flour jar pushed to one side and the cloth pulled smooth over the bowl and the oven still ticking down from the last loaf and the window gone grey with the rain and the house quiet all the way through"
+    text = f"The dough is my own doing, {filler}, and it sits on the kitchen island."
+    assert text.index("kitchen island") - text.index(" my ") > 220
+    m = detect_move(text, IDX_421, "bedroom")
+    assert m and m.space_name == "kitchen" and m.confidence == C.LOW
+    # Same sentence with the first person taken out: a thing's location, dropped.
+    assert detect_move(text.replace(" my own doing", " well risen"), IDX_421, "bedroom") is None
+
+
+def test_issue_421_mine_blocks_thing_gate():
+    # "mine" is not in _FIRST_PERSON_RE, but the participle after it is my own
+    # position, so the thing-subject gate must stand aside (real-data replay).
+    m = detect_move("The choice is mine, sitting with it on the couch.", IDX_421, "kitchen")
+    assert m and m.space_name == "living_room" and m.confidence == C.LOW
+

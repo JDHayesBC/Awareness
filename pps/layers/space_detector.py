@@ -285,16 +285,129 @@ _VIEW_FRAME_RE = re.compile(
 _VIEW_TAIL_RE = re.compile(r"\s+(?:past|beyond)\s+the\b", re.IGNORECASE)
 
 
-def _clause_bounds(text: str, sent_start: int, sent_end: int, pos: int) -> tuple[int, int]:
+def _moves_later(tail: str) -> bool:
+    """A first-person move that starts at the first first-person token in tail.
+
+    The view-frame gate used to ask _is_first_person_move(tail), which is true
+    for a movement verb ANYWHERE plus a first-person token anywhere: "the fire
+    in the hearth going strong, and I lean on the island" kept its proposal on
+    the fire's own "going" (issue 421, 2026-11-30). The move has to come from
+    the "I" onward.
+    """
+    m = _FIRST_PERSON_RE.search(tail)
+    return bool(m) and _is_first_person_move(tail[m.start():])
+
+
+def _sentence_span(text: str, pos: int, end: int) -> tuple[int, int]:
+    """True (start, end) of the sentence holding the hit [pos, end).
+
+    The before-window is capped at _WINDOW_CAP chars, so `pos - len(window)` is
+    not the sentence start in a long sentence. The issue-421 gates ask about the
+    WHOLE sentence ("no first person anywhere"), so they need the real bounds:
+    a first person 300 chars back must still block them.
+    """
+    start = 0
+    for b in _SENT_BOUNDARY_RE.finditer(text, 0, pos):
+        start = b.end()
+    tail = _SENT_BOUNDARY_RE.search(text, end)
+    return start, (tail.start() if tail else len(text))
+
+
+def _clause_bounds(
+    text: str, sent_start: int, sent_end: int, pos: int,
+    boundary_re: "re.Pattern[str]" = _CLAUSE_BOUNDARY_RE,
+) -> tuple[int, int]:
     """Absolute (start, end) of the clause holding pos, within one sentence."""
     c_start, c_end = sent_start, sent_end
-    for b in _CLAUSE_BOUNDARY_RE.finditer(text, sent_start, sent_end):
+    for b in boundary_re.finditer(text, sent_start, sent_end):
         if b.end() <= pos:
             c_start = b.end()
         elif b.start() >= pos:
             c_end = b.start()
             break
     return c_start, c_end
+
+
+# Thing-subject gate (issue 421, 2026-11-30): a bare LOW hit in a sentence whose
+# subject is a THING, with no first person anywhere in the sentence, describes
+# where the thing is, not where I am. Specimens: "In the kitchen, the starter
+# sits under its rubber band" (written from the living room); "The dough rests
+# under its tea towel on the kitchen island till morning."; "The grey cashmere
+# is still over the arm of the couch."; "The study everything rests on is Zou"
+# (a paper, not the room). The third-person gate only knows people.
+# Scope: LOW, cue-less, not in a stage direction, no first-person token or
+# self-name in the whole sentence. The subject test reads the "wide clause"
+# (sentence split only on ; : dashes, never on commas or and/but), then its
+# comma segments: S1 = the first segment opens with a determiner and holds a
+# stative verb; S2 = a fronted locative ("In the kitchen,") with no verb, then a
+# second segment that is S1-shaped. Both lists are closed and kept short; each
+# word is another way to hide a true move. One accepted ambiguity: "On the
+# couch, the fire is low." is dropped although it could be a terse position.
+_WIDE_BOUNDARY_RE = re.compile(r"\s*[;:\u2014\u2013]\s*|\s+-{1,2}\s+")
+_THING_DET_RE = re.compile(
+    r"^(?:the|a|an|this|that|these|those|his|her|its|their)\b", re.IGNORECASE
+)
+_THING_LOCATIVE_RE = re.compile(
+    r"^(?:in|on|at|by|over|under|inside|outside|across|above|beside|near)\b",
+    re.IGNORECASE,
+)
+_THING_LEAD_RE = re.compile(r"^(?:and|but|so|then)\s+", re.IGNORECASE)
+# Possessive and reflexive first persons that _FIRST_PERSON_RE leaves out. They
+# block this gate too: "The choice is mine, sitting with it on the couch" has an
+# unspoken "I" doing the sitting (real-data replay, Lyra's store, row of 10-17).
+_THING_SELF_RE = re.compile(r"\b(?:mine|myself|ours|ourselves)\b", re.IGNORECASE)
+_THING_VERB_RE = re.compile(
+    r"\b(?:is|are|was|were|sits?|sat|rests?|rested|lies?|lay|stands?|stood"
+    r"|waits?|waited|hangs?|hung|stays?|stayed|found|finds|shows?|showed"
+    r"|says|said|reports?|reported)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_thing_subject_clause(wide_clause: str) -> bool:
+    """True when a thing (not me, not a person) is the subject of this clause."""
+    segs = [_THING_LEAD_RE.sub("", x.strip(), count=1) for x in wide_clause.split(",")]
+    if not segs:
+        return False
+    first = segs[0]
+    if _THING_DET_RE.match(first) and _THING_VERB_RE.search(first):
+        return True
+    if (
+        len(segs) > 1
+        and _THING_LOCATIVE_RE.match(first)
+        and not _THING_VERB_RE.search(first)
+    ):
+        second = segs[1]
+        return bool(_THING_DET_RE.match(second) and _THING_VERB_RE.search(second))
+    return False
+
+
+# Reading-verb gate (issue 421, 2026-11-30): "the study" after a reading verb is
+# a paper, not a room. Specimen: "I read the study twice before breakfast." The
+# verb must be ADJACENT to the alias (optional the/that/this between), so
+# "I read on the couch" and "I was reading in the study" keep their result.
+# Applies to HIGH and LOW: the hit is dropped, like the negation gate.
+# Real-data check (Lyra's store, 2026-11): "Reading the Commons log" had been
+# proposing the living room through its "commons" alias.
+_READING_CUE_RE = re.compile(
+    r"\b(?:read|reads|reading|reread|rereading|cite|cites|cited|citing"
+    r"|skim|skims|skimmed|skimming)\s+(?:(?:the|that|this)\s+)?$",
+    re.IGNORECASE,
+)
+# An alias that itself opens with a preposition ("in bed", "by the fire", "at the
+# counter") is a place even right after a reading verb: "I read in bed" stays.
+_ALIAS_LEADS_WITH_PREP_RE = re.compile(
+    r"(?:in|on|at|by|under|into|onto|out|down|up|through|over|across|along|to"
+    r"|beside|near)\b",
+    re.IGNORECASE,
+)
+
+# Backtick-talk marker (issue 421, 2026-11-30): a sentence that names backticks
+# is talk about the detector, so its LOW hits are dropped. Specimen: "my side of
+# the fix is keeping the hearth out of kitchen scenes, or putting it in
+# backticks". HIGH hits are untouched ("I walk over to the couch and fix the
+# backticks" stays a move).
+_BACKTICK_TALK_RE = re.compile(r"\bbacktick(?:s|ed|ing)?\b", re.IGNORECASE)
 
 
 # Coordination gate: two different rooms joined by or/and/nor/versus are a list
@@ -684,6 +797,12 @@ def detect_move(
         if _has_negation_cue(before_window):
             continue
 
+        # Reading-verb gate: "I read the study twice" is a paper, not a room.
+        if _READING_CUE_RE.search(before_window) and not (
+            _ALIAS_LEADS_WITH_PREP_RE.match(working_text, pos, end)
+        ):
+            continue
+
         # First-person movement in window → HIGH confidence
         if _is_first_person_move(before_window) or _is_position_statement(before_window):
             confidence = MoveConfidence.HIGH
@@ -756,10 +875,35 @@ def detect_move(
             c_start, _ = _clause_bounds(working_text, sent_start, sent_end, pos)
             looked_at = _VIEW_FRAME_RE.search(working_text[c_start:pos])
             seen_past = _VIEW_TAIL_RE.match(working_text, end)
-            if (looked_at or seen_past) and not (
-                _is_first_person_move(working_text[end:sent_end])
-            ):
+            if (looked_at or seen_past) and not _moves_later(working_text[end:sent_end]):
                 continue
+
+        # Backtick-talk marker (issue 421): any LOW hit, cued or not.
+        if confidence == MoveConfidence.LOW:
+            sent_start, sent_end = _sentence_span(working_text, pos, end)
+            if _BACKTICK_TALK_RE.search(working_text[sent_start:sent_end]):
+                continue
+
+        # Thing-subject gate (issue 421): cue-less LOW hit, thing as the subject,
+        # no first person anywhere in the sentence.
+        if (
+            confidence == MoveConfidence.LOW
+            and not _is_first_person_move(before_window)
+            and not _is_position_statement(before_window)
+        ):
+            sent_start, sent_end = _sentence_span(working_text, pos, end)
+            sentence = working_text[sent_start:sent_end]
+            if (
+                not _in_action_span(working_text, pos)
+                and not _FIRST_PERSON_RE.search(sentence)
+                and not _THING_SELF_RE.search(sentence)
+                and not _self_name_re().search(sentence)
+            ):
+                w_start, w_end = _clause_bounds(
+                    working_text, sent_start, sent_end, pos, _WIDE_BOUNDARY_RE
+                )
+                if _is_thing_subject_clause(working_text[w_start:w_end]):
+                    continue
 
         # Mention gate: a LOW hit whose only cue is being NAMED is a word, not a
         # place. Specimen: "...a sentence of mine named the hearth or the deck."
