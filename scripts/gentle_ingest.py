@@ -6,14 +6,28 @@ Designed for overnight runs to avoid rate limits.
 
 import asyncio
 import aiohttp
+import os
 import time
 import sys
 from datetime import datetime
+from pathlib import Path
 
 PPS_URL = "http://localhost:8201"
 BATCH_SIZE = 5          # Small batches to avoid rate limits
 DELAY_BETWEEN = 45      # 45 seconds between batches
-TOKEN = "c803d0ad-501c-4dea-9127-ae7b5b28e46e"
+
+
+def _read_token() -> str:
+    """The entity token lives in the entity folder, never in this file."""
+    repo = Path(__file__).resolve().parents[1]
+    entity_path = os.environ.get("ENTITY_PATH")
+    base = Path(entity_path) if entity_path else repo / "entities" / "lyra"
+    if not base.is_absolute():
+        base = repo / base
+    return (base / ".entity_token").read_text(encoding="utf-8").strip()
+
+
+TOKEN = _read_token()
 
 
 def log(msg):
