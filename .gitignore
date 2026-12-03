@@ -135,3 +135,6 @@ jeff_finances_2025/
 data/
 haven/data/shared_images/
 haven/data/*.lsl
+
+# Private author handles for the primary human (#424) — never commit
+pps/config/*.local.txt

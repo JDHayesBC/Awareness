@@ -106,11 +106,11 @@ class TestGetSpeakerFromContent:
         assert speaker == "Brandi"
 
     def test_terminal_channel_jeff_content(self):
-        """Terminal channel + non-Brandi content → 'Jeff'."""
+        """Terminal channel + non-Brandi content → 'unknown' (#424: channel is not an author)."""
         content = "I adore you love. Carol is home, then brandi/Jaden later."
         channel = "terminal:2ba68e42-180a-4a3c-96bf-daf3e89da480"
         speaker = get_speaker_from_content(content, channel)
-        assert speaker == "Jeff"
+        assert speaker == "unknown"
 
     def test_discord_channel_with_brandi_signals(self):
         """Discord channel with Brandi signals → 'discord_user' (not Brandi)."""
@@ -209,8 +209,8 @@ class TestRealDatabaseRows:
             # Test speaker routing
             if "terminal" in channel:
                 speaker = get_speaker_from_content(content, channel)
-                assert speaker == "Jeff", \
-                    f"Row {row_id} in terminal channel should route to Jeff. Got: {speaker}"
+                assert speaker == "unknown", \
+                    f"Row {row_id} in terminal channel should route to unknown (#424). Got: {speaker}"
 
 
 class TestEdgeCases:
@@ -411,7 +411,7 @@ class TestResolveWithPartnerGating:
         assert result == "Brandi"
 
     def test_empty_author_ordinary_content(self):
-        """author='' (missing) + ordinary content → 'Jeff'."""
+        """author='' (missing) + ordinary content → 'unknown' (#424: never a person)."""
         result = resolve_speaker(
             author_name="",
             content="I went to the store today.",
@@ -419,7 +419,7 @@ class TestResolveWithPartnerGating:
             row_id=None,
             db_conn=None,
         )
-        assert result == "Jeff"
+        assert result == "unknown"
 
 
 class TestRealRow55370:
@@ -473,3 +473,84 @@ class TestRealRow55370:
             f"Row 55370 should resolve to 'Jeff' (author_name='{author_name}', "
             f"no Jaden in window). Got: '{result}'"
         )
+
+
+class TestIssue424UnlistedAuthors:
+    """#424: an author is labelled the primary human only when the name is his handle."""
+
+    @staticmethod
+    def _r(name, tmp_handles=None, monkeypatch=None):
+        return resolve_speaker(author_name=name, content="I think so.", channel="sl:anchorage")
+
+    @pytest.fixture(autouse=True)
+    def _no_local_handles(self, monkeypatch, tmp_path):
+        # Isolate from any real untracked config on the box.
+        monkeypatch.setenv("PPS_HUMAN_HANDLES_FILE", str(tmp_path / "absent.txt"))
+        monkeypatch.setenv("PPS_AUTHOR_ALIASES_FILE", str(tmp_path / "absent2.txt"))
+
+    def test_unlisted_author_keeps_own_name(self):
+        assert self._r("Steve") == "Steve"
+        assert self._r("Some Stranger") == "Some Stranger"
+
+    def test_listed_handle_still_primary_human(self):
+        assert self._r("Jeff") == "Jeff"
+        assert self._r("jeff") == "Jeff"
+        assert self._r("Jeff Hayes") == "Jeff"  # via KNOWN_ALIASES
+
+    def test_entity_control_unchanged(self):
+        for n in ("Lyra", "Caia", "Nexus", "Dash"):
+            assert self._r(n) == n
+
+    def test_inworld_entity_handle_any_case(self):
+        assert self._r("LyraPattern Resident") == "Lyra"
+        assert self._r("lyrapattern RESIDENT") == "Lyra"
+        assert self._r("CaiaPattern Resident") == "Caia"
+        assert self._r("caiapattern") == "Caia"
+
+    def test_brandi_handle_case_insensitive(self):
+        assert self._r("brandi Szondi") == "Brandi"
+        assert self._r("jadenstarhip") == "Brandi"
+
+    def test_bare_uuid_is_unknown(self):
+        assert self._r("c06d8847-53af-4983-97f7-99dc20566583") == "unknown"
+
+    def test_untracked_handles_file(self, monkeypatch, tmp_path):
+        f = tmp_path / "handles.txt"
+        f.write_text("# private handles\nSome Alt Name\n")
+        monkeypatch.setenv("PPS_HUMAN_HANDLES_FILE", str(f))
+        assert self._r("some alt name") == "Jeff"
+        assert self._r("Steve") == "Steve"
+
+    def test_no_config_file_failsafe(self):
+        """Lyra's caution 1: with no handles file, only the literal handle is the human."""
+        assert self._r("SomeStranger") == "SomeStranger"
+        assert self._r("Lyra") == "Lyra"
+        assert self._r("Jeff") == "Jeff"
+
+    def test_local_alias_file(self, monkeypatch, tmp_path):
+        f = tmp_path / "aliases.txt"
+        f.write_text("Some Handle\tSomeEntity\n")
+        monkeypatch.setenv("PPS_AUTHOR_ALIASES_FILE", str(f))
+        assert self._r("some handle") == "SomeEntity"
+
+    def test_mail_address_grants_jeff_only_via_handles(self, monkeypatch, tmp_path):
+        f = tmp_path / "handles.txt"
+        f.write_text("owner@example.com\n")
+        monkeypatch.setenv("PPS_HUMAN_HANDLES_FILE", str(f))
+        assert self._r("Anyone At All <Owner@Example.com>") == "Jeff"
+        assert self._r('"Jeff" <someone.else@example.com>') == "Jeff (unverified)"
+
+    def test_mail_display_name_never_grants_privileged_label(self):
+        assert self._r("Lyra <x@y.com>") == "Lyra (unverified)"
+        assert self._r("Jeff Hayes <x@y.com>") == "Jeff Hayes (unverified)"
+        assert self._r("Brandi Szondi <x@y.com>") == "Brandi Szondi (unverified)"
+
+    def test_mail_unmatched_is_display_name_without_address(self):
+        assert self._r("Some Shop <news@shop.example>") == "Some Shop"
+        assert self._r("<bare@addr.example>") == "unknown"
+
+    def test_mail_address_alias(self, monkeypatch, tmp_path):
+        f = tmp_path / "aliases.txt"
+        f.write_text("friend@example.com\tSteve\n")
+        monkeypatch.setenv("PPS_AUTHOR_ALIASES_FILE", str(f))
+        assert self._r("Whatever Name <FRIEND@example.com>") == "Steve"

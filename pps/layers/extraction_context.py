@@ -399,6 +399,95 @@ def detect_conversation_partner(
     return None
 
 
+# Author names that mean the primary human on some surface (issue #424).
+# "jeff" plus any KNOWN_ALIASES entry that canonicalises to "Jeff" is built in;
+# further handles live one per line in an UNTRACKED file so private handles
+# stay out of source: $PPS_HUMAN_HANDLES_FILE, default pps/config/human_handles.local.txt
+_ENTITY_NAMES = {"lyra": "Lyra", "caia": "Caia", "nexus": "Nexus", "dash": "Dash"}
+_PRIMARY_HUMAN = "Jeff"
+_BRANDI_HANDLES = {"jadenstarhip", "brandi szondi"}
+_UUID_RE = None
+
+
+def _load_human_handles() -> set[str]:
+    handles = {"jeff"}
+    path = os.environ.get("PPS_HUMAN_HANDLES_FILE") or str(
+        Path(__file__).resolve().parent.parent / "config" / "human_handles.local.txt"
+    )
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.split("#", 1)[0].strip().lower()
+                if line:
+                    handles.add(line)
+    except OSError:
+        pass
+    return handles
+
+
+def _load_author_aliases() -> dict[str, str]:
+    """Untracked author->label map: $PPS_AUTHOR_ALIASES_FILE, default
+    pps/config/author_aliases.local.txt. Lines are `author<TAB>label`; keys
+    are lowercased. Missing file -> empty map (fail-safe)."""
+    out: dict[str, str] = {}
+    path = os.environ.get("PPS_AUTHOR_ALIASES_FILE") or str(
+        Path(__file__).resolve().parent.parent / "config" / "author_aliases.local.txt"
+    )
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.split("#", 1)[0].rstrip("\n")
+                if "\t" not in line:
+                    continue
+                key, label = line.split("\t", 1)
+                key, label = key.strip().lower(), label.strip()
+                if key and label:
+                    out[key] = label
+    except OSError:
+        pass
+    return out
+
+
+_MAIL_RE = None
+
+
+def _split_mail_author(name: str) -> tuple[str, str] | None:
+    """'Display Name <addr@host>' -> (display, addr_lowercased); else None."""
+    global _MAIL_RE
+    if _MAIL_RE is None:
+        import re
+        _MAIL_RE = re.compile(r"^\s*(.*?)\s*<\s*([^<>\s]+@[^<>\s]+)\s*>\s*$")
+    m = _MAIL_RE.match(name)
+    if not m:
+        return None
+    display = m.group(1).strip().strip('"').strip("'").strip()
+    return display, m.group(2).lower()
+
+
+def _is_privileged_label(label: str) -> bool:
+    low = label.strip().lower()
+    return low in _ENTITY_NAMES or low in ("jeff", "brandi")
+
+
+def _is_bare_uuid(name: str) -> bool:
+    global _UUID_RE
+    if _UUID_RE is None:
+        import re
+        _UUID_RE = re.compile(
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I
+        )
+    return bool(_UUID_RE.match(name))
+
+
+def _canonical_author(name: str) -> str:
+    """Canonicalise an author display name through KNOWN_ALIASES (case-insensitive)."""
+    try:
+        from .entity_resolver import KNOWN_ALIASES
+    except ImportError:  # standalone import of this module
+        from entity_resolver import KNOWN_ALIASES  # type: ignore
+    return KNOWN_ALIASES.get(name.lower(), name)
+
+
 def resolve_speaker(
     author_name: str,
     content: str,
@@ -407,48 +496,74 @@ def resolve_speaker(
     db_conn: sqlite3.Connection | None = None,
 ) -> str:
     """
-    Resolve the speaker for a message using conversation-partner gating.
+    Resolve the speaker label handed to the extractor for one message.
 
-    This replaces the old approach of passing raw author_name + letting
-    get_speaker_from_content() do content-verb heuristics. Partner identity
-    (who Jeff is talking TO) is the correct discriminating signal.
+    Issue #424: the old default sent EVERY unlisted author to "Jeff", so other
+    people's words (and the entities' own in-world handles) were extracted as
+    his. Now an author is only "Jeff" when the name is one of his handles.
 
     Priority:
-    1. Entity turns (Lyra, Caia, etc.) → return as-is
-    2. Known Jaden/Brandi Discord usernames → "Brandi"
-    3. "Jeff" + Jaden/Brandi in conversation window → "Brandi"
-    4. "Jeff" + no window hit → "Jeff" (safe default; content heuristic NOT used for known author)
-    5. Missing/unknown author + is_brandi_narrative_context(content) → "Brandi" (fallback)
-    6. Default → "Jeff"
+    1. Entity names, and handles that canonicalise to one via KNOWN_ALIASES
+       (case-insensitive) -> the entity
+    2. Known Jaden/Brandi handles (case-insensitive) -> "Brandi"
+    3. A primary-human handle + Jaden/Brandi in the conversation window -> "Brandi"
+    4. A primary-human handle otherwise -> "Jeff"
+    5. Empty author: Brandi narrative content -> "Brandi", else "unknown"
+    6. Bare UUID author (unresolved in-world id) -> "unknown"
+    7. Anyone else -> their own (alias-canonicalised) name
     """
-    # Normalize
     name = (author_name or "").strip()
     name_lower = name.lower()
 
-    # Priority 1: Entity turns — return as-is
-    entity_names = {"lyra", "caia", "nexus", "dash"}
-    if name_lower in entity_names:
-        return name
+    if not name:
+        if is_brandi_narrative_context(content or ""):
+            return "Brandi"
+        return "unknown"
 
-    # Priority 2: Known Jaden/Brandi Discord usernames
-    if name in ("JadenStarhip", "Brandi Szondi"):
+    # Mail authors: ONLY the address can grant a label. A display name is
+    # free text set by the sender, so it never grants Jeff, an entity or Brandi.
+    mail = _split_mail_author(name)
+    if mail is not None:
+        display, addr = mail
+        if addr in _load_human_handles():
+            return _PRIMARY_HUMAN
+        local = _load_author_aliases().get(addr)
+        if local:
+            return local
+        if not display:
+            return "unknown"
+        if _is_privileged_label(display) or _is_privileged_label(_canonical_author(display)):
+            return f"{display} (unverified)"
+        return display
+
+    local = _load_author_aliases().get(name_lower)
+    canonical = local or _canonical_author(name)
+    canonical_lower = canonical.lower()
+
+    # Priority 1: entities, including in-world handles that alias to one
+    if name_lower in _ENTITY_NAMES:
+        return _ENTITY_NAMES[name_lower]
+    if canonical_lower in _ENTITY_NAMES:
+        return _ENTITY_NAMES[canonical_lower]
+
+    # Priority 2: known Jaden/Brandi handles
+    if name_lower in _BRANDI_HANDLES:
         return "Brandi"
 
-    # Priority 3 & 4: Jeff with window query
-    if name_lower == "jeff":
+    # Priority 3 & 4: the primary human's own handles
+    if name_lower in _load_human_handles() or canonical == _PRIMARY_HUMAN:
         if row_id is not None and db_conn is not None:
             partner = detect_conversation_partner(row_id, db_conn, channel)
             if partner in ("Jaden", "Brandi"):
                 return "Brandi"
-        # Priority 4: No window hit (or no DB) — return Jeff, do NOT use content heuristic
-        return "Jeff"
+        return _PRIMARY_HUMAN
 
-    # Priority 5: Unknown author — fall back to content heuristic
-    if not name and is_brandi_narrative_context(content):
-        return "Brandi"
+    # Priority 6: unresolved ids are not people
+    if _is_bare_uuid(name):
+        return "unknown"
 
-    # Priority 6: Default
-    return "Jeff"
+    # Priority 7: everyone else speaks as themselves
+    return canonical
 
 
 def get_speaker_from_content(content: str, channel: str) -> str:
@@ -478,8 +593,8 @@ def get_speaker_from_content(content: str, channel: str) -> str:
         # Check if this is Jeff narrating as Brandi (his Second Life persona)
         if is_brandi_narrative_context(content):
             return "Brandi"
-        return "Jeff"
-    elif "reflection" in channel.lower():
-        return "Lyra"  # Reflection is Lyra observing
+        # #424: a channel name is not an author. Never default to a person.
+        return "unknown"
     else:
+        # (was: reflection -> "Lyra", wrong on every other entity's store)
         return "unknown"

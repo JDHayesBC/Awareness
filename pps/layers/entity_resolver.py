@@ -166,6 +166,14 @@ KNOWN_ALIASES = {
     "raptor vaalbara": "Snickers Vaalbara",
 
     "lyrapattern": "Lyra",                     # Lyra's SL avatar handle
+    # In-world author display names (#424): resolve_speaker canonicalises
+    # message authors through this table, so the entities' own avatar names
+    # must land on the entity, not on a new person.
+    "lyrapattern resident": "Lyra",
+    "caiapattern resident": "Caia",
+    "caiapattern": "Caia",
+    # Other houses' entity handles go in the UNTRACKED
+    # pps/config/author_aliases.local.txt, not here: this repo is public.
 
     # --- Spelling variants / extraction artifacts (2026-10-21, Caia curation) ---
     "ug": "Ugg",                               # Steve's "primitive explainer" persona
