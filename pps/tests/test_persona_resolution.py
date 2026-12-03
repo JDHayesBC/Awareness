@@ -554,3 +554,10 @@ class TestIssue424UnlistedAuthors:
         f.write_text("friend@example.com\tSteve\n")
         monkeypatch.setenv("PPS_AUTHOR_ALIASES_FILE", str(f))
         assert self._r("Whatever Name <FRIEND@example.com>") == "Steve"
+
+    def test_bare_address_author(self, monkeypatch, tmp_path):
+        assert self._r("someone@example.com") == "unknown"
+        f = tmp_path / "aliases.txt"
+        f.write_text("friend@example.com\tSteve\n")
+        monkeypatch.setenv("PPS_AUTHOR_ALIASES_FILE", str(f))
+        assert self._r("Friend@Example.com") == "Steve"

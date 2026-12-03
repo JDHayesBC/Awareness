@@ -459,6 +459,9 @@ def _split_mail_author(name: str) -> tuple[str, str] | None:
         _MAIL_RE = re.compile(r"^\s*(.*?)\s*<\s*([^<>\s]+@[^<>\s]+)\s*>\s*$")
     m = _MAIL_RE.match(name)
     if not m:
+        bare = name.strip()
+        if "@" in bare and " " not in bare and "<" not in bare and bare.count("@") == 1:
+            return "", bare.lower()  # a bare address: same rules, no display name
         return None
     display = m.group(1).strip().strip('"').strip("'").strip()
     return display, m.group(2).lower()
