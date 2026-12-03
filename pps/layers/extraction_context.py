@@ -464,6 +464,8 @@ def _split_mail_author(name: str) -> tuple[str, str] | None:
             return "", bare.lower()  # a bare address: same rules, no display name
         return None
     display = m.group(1).strip().strip('"').strip("'").strip()
+    if "@" in display and " " not in display:
+        display = ""  # '"addr" <addr>': a display name that is an address is no name
     return display, m.group(2).lower()
 
 

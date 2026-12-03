@@ -561,3 +561,6 @@ class TestIssue424UnlistedAuthors:
         f.write_text("friend@example.com\tSteve\n")
         monkeypatch.setenv("PPS_AUTHOR_ALIASES_FILE", str(f))
         assert self._r("Friend@Example.com") == "Steve"
+
+    def test_display_name_that_is_an_address(self):
+        assert self._r('"noreply@shop.example" <noreply@shop.example>') == "unknown"
