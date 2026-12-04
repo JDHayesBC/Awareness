@@ -69,7 +69,7 @@ async def check_extraction(result, speaker: str, resolver, text: str) -> str | N
     # masked fenced block or block quote is not the author's own text, and the
     # extractor never sees it, so it must not make the row first-person.
     try:
-        from pps.layers.quote_mask import mask_for_extraction
+        from .quote_mask import mask_for_extraction
         text = mask_for_extraction(text)[0]
     except Exception:
         pass
