@@ -65,6 +65,14 @@ async def _canon(resolver, name: str) -> str:
 async def check_extraction(result, speaker: str, resolver, text: str) -> str | None:
     """Run the guard on one ExtractionResult. Returns a flag string or None."""
     rels = list(getattr(result, "relationships", None) or [])
+    # Read what the extractor reads (#424): first person that sits only inside a
+    # masked fenced block or block quote is not the author's own text, and the
+    # extractor never sees it, so it must not make the row first-person.
+    try:
+        from pps.layers.quote_mask import mask_for_extraction
+        text = mask_for_extraction(text)[0]
+    except Exception:
+        pass
     first_person = is_first_person(text)
     if not rels or not first_person or (speaker or "").strip().lower() in _NO_AUTHOR:
         return None

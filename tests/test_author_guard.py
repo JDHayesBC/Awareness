@@ -81,3 +81,21 @@ def test_check_extraction_no_edges_or_no_pronoun():
     r = _Resolver({})
     assert asyncio.run(check_extraction(_res(), "Jeff", r, "I went")) is None
     assert asyncio.run(check_extraction(_res(("A", "B")), "Jeff", r, "it rained")) is None
+
+
+def test_check_extraction_reads_masked_text():
+    """First person only inside a fenced block does not make the row first-person (#424)."""
+    import asyncio
+    from types import SimpleNamespace
+    from pps.layers import author_guard
+
+    class _Res:
+        async def resolve(self, name, entity_type="Person"):
+            return SimpleNamespace(canonical_name=name)
+
+    rel = SimpleNamespace(source_name="Marta", target_name="The Stove")
+    result = SimpleNamespace(relationships=[rel])
+    fenced = "Marta\n\n```\nI trimmed the wick at dusk. My hands smelled of oil.\n```"
+    assert asyncio.run(author_guard.check_extraction(result, "Jeff", _Res(), fenced)) is None
+    plain = "I trimmed the wick at dusk. My hands smelled of oil."
+    assert asyncio.run(author_guard.check_extraction(result, "Jeff", _Res(), plain)) is not None
