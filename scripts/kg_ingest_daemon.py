@@ -364,6 +364,7 @@ async def ingest_entity(entity: str) -> dict:
                         "channel": channel_base,
                         "speaker": resolved_speaker,
                         "timestamp": timestamp,
+                        "message_id": msg_id,
                     },
                 )
                 summary["processed"] += 1

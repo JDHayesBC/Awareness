@@ -64,6 +64,23 @@ def _default_group_id() -> str:
     return "default"
 
 
+def _coerce_msg_id(value) -> Optional[int]:
+    """Normalise a conversation row id to a non-negative int, else None.
+
+    Accepts an int (not bool) or a digits-only string. Anything else means
+    "source row unknown", which the Cypher writes as an absent property.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isascii() and text.isdigit():
+            return int(text)
+    return None
+
+
 # ─────────────────────────────────────────────
 # Cypher constants
 # ─────────────────────────────────────────────
@@ -76,6 +93,7 @@ ON CREATE SET
     e.summary = $summary,
     e.embedding = $embedding,
     e.created_at = CASE WHEN $msg_ts IS NOT NULL THEN datetime($msg_ts) ELSE datetime() END,
+    e.created_by_msg_id = $src_msg_id,
     e.mention_count = 1,
     e.importance = null,
     e.curated_at = null,
@@ -100,11 +118,18 @@ ON CREATE SET
     r.embedding = $embedding,
     r.group_id = $gid,
     r.created_at = CASE WHEN $msg_ts IS NOT NULL THEN datetime($msg_ts) ELSE datetime() END,
+    r.created_by_msg_id = $src_msg_id,
+    r.source_msg_ids = CASE WHEN $src_msg_id IS NULL THEN null ELSE [$src_msg_id] END,
     r.mention_count = 1,
     r.importance = null,
     r.curated_at = null
 ON MATCH SET
     r.updated_at = datetime(),
+    r.source_msg_ids = CASE
+        WHEN $src_msg_id IS NULL THEN r.source_msg_ids
+        WHEN $src_msg_id IN coalesce(r.source_msg_ids, []) THEN r.source_msg_ids
+        ELSE coalesce(r.source_msg_ids, []) + $src_msg_id
+    END,
     r.mention_count = coalesce(r.mention_count, 0) + 1
 """
 
@@ -455,6 +480,8 @@ class CustomGraphLayer(PatternLayer):
                         channel   — source channel (terminal, discord, reflection)
                         speaker   — who said the text (auto-detected if absent)
                         timestamp — ISO timestamp string
+                        message_id — conversation row id this text came from;
+                                     recorded on nodes/edges for provenance
                         entity_name — override for primary entity resolution hint
 
         Returns:
@@ -464,6 +491,7 @@ class CustomGraphLayer(PatternLayer):
         channel = metadata.get("channel", "terminal")
         speaker = metadata.get("speaker")
         entity_name = metadata.get("entity_name")
+        src_msg_id = _coerce_msg_id(metadata.get("message_id"))
         # Convert timestamp to ISO format for Neo4j (expects 'T' separator)
         raw_ts = metadata.get("timestamp")
         msg_timestamp = raw_ts.replace(" ", "T") if raw_ts and " " in raw_ts else raw_ts
@@ -526,6 +554,7 @@ class CustomGraphLayer(PatternLayer):
                     summary="",
                     embedding=embedding,
                     msg_ts=msg_timestamp,
+                    src_msg_id=src_msg_id,
                 )
                 written_names.add(resolved.canonical_name)
                 logger.debug(
@@ -568,6 +597,7 @@ class CustomGraphLayer(PatternLayer):
                     fact_text=rel.fact_text,
                     embedding=embedding,
                     msg_ts=msg_timestamp,
+                    src_msg_id=src_msg_id,
                 )
                 logger.debug(
                     "Stored edge: '%s' -[%s]-> '%s'",
@@ -1421,6 +1451,7 @@ class CustomGraphLayer(PatternLayer):
                 summary="",
                 embedding=source_embedding,
                 msg_ts=None,  # No timestamp for manual triplets
+                src_msg_id=None,
             )
 
             # Create or update target entity
@@ -1435,6 +1466,7 @@ class CustomGraphLayer(PatternLayer):
                 summary="",
                 embedding=target_embedding,
                 msg_ts=None,  # No timestamp for manual triplets
+                src_msg_id=None,
             )
 
             # Create relationship
@@ -1453,6 +1485,7 @@ class CustomGraphLayer(PatternLayer):
                 fact_text=fact,
                 embedding=edge_embedding,
                 msg_ts=None,  # No timestamp for manual triplets
+                src_msg_id=None,
             )
 
             logger.info(

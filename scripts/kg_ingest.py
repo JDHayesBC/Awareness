@@ -510,6 +510,7 @@ async def run_ingestion(
                         "speaker": resolved_speaker,
                         "timestamp": timestamp,
                         "entity_name": entity.capitalize(),
+                        "message_id": msg_id,
                     },
                 )
                 if wrote:
