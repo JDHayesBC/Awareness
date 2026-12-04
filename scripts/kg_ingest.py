@@ -190,6 +190,9 @@ def ensure_kg_columns(entity: str, db_path: str | Path, group_id: str) -> None:
     if "kg_error" not in existing:
         conn.execute("ALTER TABLE messages ADD COLUMN kg_error TEXT")
         print("  Migrated: added kg_error column")
+    if "kg_flag" not in existing:
+        conn.execute("ALTER TABLE messages ADD COLUMN kg_flag TEXT")
+        print("  Migrated: added kg_flag column")
     conn.commit()
     conn.close()
 
@@ -255,14 +258,14 @@ def fetch_batch_db(
     return [dict(r) for r in rows]
 
 
-def mark_ingested(entity: str, db_path: str | Path, group_id: str, msg_id: int) -> None:
+def mark_ingested(entity: str, db_path: str | Path, group_id: str, msg_id: int, flag: str | None = None) -> None:
     """Mark a single message as successfully ingested."""
     assert_no_crossbleed(entity, db_path, group_id)
     ts = datetime.now(timezone.utc).isoformat()
     conn = sqlite3.connect(str(db_path))
     conn.execute(
-        "UPDATE messages SET kg_ingested_at = ?, kg_error = NULL WHERE id = ?",
-        (ts, msg_id),
+        "UPDATE messages SET kg_ingested_at = ?, kg_error = NULL, kg_flag = ? WHERE id = ?",
+        (ts, flag, msg_id),
     )
     conn.commit()
     conn.close()
@@ -335,6 +338,10 @@ def show_status(entity: str) -> None:
         "SELECT COUNT(*) FROM messages WHERE kg_error IS NOT NULL"
     ).fetchone()[0]
 
+    flagged = conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE kg_flag IS NOT NULL"
+    ).fetchone()[0]
+
     pending = conn.execute(
         """SELECT COUNT(*) FROM messages
            WHERE kg_ingested_at IS NULL
@@ -374,6 +381,7 @@ def show_status(entity: str) -> None:
     print(f"  Ingested:        {ingested}")
     print(f"  Pending:         {pending}")
     print(f"  Errors:          {errors}")
+    print(f"  Guard-flagged:   {flagged}")
     print(f"  Skipped (len):   {skipped}")
     print(f"  Eligible total:  {eligible}")
     print(f"  Progress:        {pct:.1f}%")
@@ -503,22 +511,23 @@ async def run_ingestion(
 
             t0 = time.monotonic()
             try:
-                wrote = await layer.store(
-                    content=content,
-                    metadata={
-                        "channel": channel,
-                        "speaker": resolved_speaker,
-                        "timestamp": timestamp,
-                        "entity_name": entity.capitalize(),
-                        "message_id": msg_id,
-                    },
-                )
+                store_meta = {
+                    "channel": channel,
+                    "speaker": resolved_speaker,
+                    "timestamp": timestamp,
+                    "entity_name": entity.capitalize(),
+                    "message_id": msg_id,
+                }
+                wrote = await layer.store(content=content, metadata=store_meta)
                 if wrote:
                     ok_count += 1
                 else:
                     nodata_count += 1
                 # Mark success — crossbleed check inside mark_ingested
-                mark_ingested(entity, db_path, group_id, msg_id)
+                mark_ingested(
+                    entity, db_path, group_id, msg_id,
+                    flag=store_meta.get("guard_flag"),
+                )
             except Exception as exc:
                 err_count += 1
                 error_text = str(exc)[:500]

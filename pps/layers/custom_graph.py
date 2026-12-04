@@ -36,7 +36,7 @@ from typing import Optional
 
 import numpy as np
 
-from . import LayerHealth, LayerType, PatternLayer, SearchResult
+from . import LayerHealth, LayerType, PatternLayer, SearchResult, author_guard
 from .entity_extractor import EntityExtractor, ExtractionResult
 from .entity_resolver import EntityResolver, KNOWN_ALIASES
 from .graph_embedder import GraphEmbedder
@@ -487,7 +487,12 @@ class CustomGraphLayer(PatternLayer):
         Returns:
             True if at least some graph data was written, False on failure.
         """
-        metadata = metadata or {}
+        # `is None`, not `or {}`: an empty dict the caller passed must stay the
+        # same object so the caller can read guard_flag back out of it.
+        if metadata is None:
+            metadata = {}
+        # Cleared up front so no early return leaves a stale flag behind.
+        metadata["guard_flag"] = None
         channel = metadata.get("channel", "terminal")
         speaker = metadata.get("speaker")
         entity_name = metadata.get("entity_name")
@@ -519,6 +524,17 @@ class CustomGraphLayer(PatternLayer):
         if not result.entities and not result.relationships:
             logger.debug("CustomGraphLayer.store: nothing extracted from text")
             return True  # Not an error — some text genuinely has no graph-worthy content
+
+        # 1a. Author-absent guard (#424): a REVIEW flag only. Judges the
+        # extractor's raw proposals, so it runs before the haven filter. It
+        # never changes what is written, and an exception never fails ingestion.
+        try:
+            metadata["guard_flag"] = await author_guard.check_extraction(
+                result, speaker, self._get_resolver(), content
+            )
+        except Exception as exc:
+            metadata["guard_flag"] = None
+            logger.warning("CustomGraphLayer.store: author guard failed: %s: %s", type(exc).__name__, exc)
 
         # 1b. Filter edges for entity context in shared Haven channels
         if "haven" in channel.lower() and entity_name:

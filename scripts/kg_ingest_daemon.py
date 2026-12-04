@@ -167,6 +167,9 @@ def ensure_kg_columns(entity: str, db_path: Path, group_id: str) -> None:
     if "kg_error" not in existing:
         conn.execute("ALTER TABLE messages ADD COLUMN kg_error TEXT")
         log(f"[{entity}] Migrated: added kg_error column")
+    if "kg_flag" not in existing:
+        conn.execute("ALTER TABLE messages ADD COLUMN kg_flag TEXT")
+        log(f"[{entity}] Migrated: added kg_flag column")
     conn.commit()
     conn.close()
 
@@ -209,15 +212,15 @@ def fetch_batch(entity: str, db_path: Path, group_id: str, limit: int) -> list[d
     return [dict(r) for r in rows]
 
 
-def mark_ingested(entity: str, db_path: Path, group_id: str, msg_id: int) -> None:
+def mark_ingested(entity: str, db_path: Path, group_id: str, msg_id: int, flag: str | None = None) -> None:
     """Mark a message as successfully ingested."""
     assert_no_crossbleed(entity, db_path, group_id)
     import sqlite3
     ts = datetime.now(timezone.utc).isoformat()
     conn = sqlite3.connect(str(db_path))
     conn.execute(
-        "UPDATE messages SET kg_ingested_at = ?, kg_error = NULL WHERE id = ?",
-        (ts, msg_id),
+        "UPDATE messages SET kg_ingested_at = ?, kg_error = NULL, kg_flag = ? WHERE id = ?",
+        (ts, flag, msg_id),
     )
     conn.commit()
     conn.close()
@@ -358,21 +361,22 @@ async def ingest_entity(entity: str) -> dict:
             )
 
             try:
-                wrote = await layer.store(
-                    content=content,
-                    metadata={
-                        "channel": channel_base,
-                        "speaker": resolved_speaker,
-                        "timestamp": timestamp,
-                        "message_id": msg_id,
-                    },
-                )
+                store_meta = {
+                    "channel": channel_base,
+                    "speaker": resolved_speaker,
+                    "timestamp": timestamp,
+                    "message_id": msg_id,
+                }
+                wrote = await layer.store(content=content, metadata=store_meta)
                 summary["processed"] += 1
                 if wrote:
                     summary["ok"] += 1
                 else:
                     summary["skipped"] += 1
-                mark_ingested(entity, db_path, group_id, msg_id)
+                mark_ingested(
+                    entity, db_path, group_id, msg_id,
+                    flag=store_meta.get("guard_flag"),
+                )
             except Exception as exc:
                 summary["processed"] += 1
                 summary["errors"] += 1

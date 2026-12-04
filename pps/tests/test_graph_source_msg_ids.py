@@ -173,6 +173,17 @@ def test_entity_cypher_shape():
 def _store_metadata_keys(script):
     tree = ast.parse((REPO_ROOT / "scripts" / script).read_text())
     found = []
+    # The ingest loops build the dict as a variable (store_meta = {...}) so the
+    # guard flag can be read back; resolve a Name to its dict literal.
+    named = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Dict)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+        ):
+            named[node.targets[0].id] = node.value
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Call)
@@ -180,9 +191,12 @@ def _store_metadata_keys(script):
             and node.func.attr == "store"
         ):
             for kw in node.keywords:
-                if kw.arg == "metadata" and isinstance(kw.value, ast.Dict):
+                value = kw.value
+                if kw.arg == "metadata" and isinstance(value, ast.Name):
+                    value = named.get(value.id)
+                if kw.arg == "metadata" and isinstance(value, ast.Dict):
                     found.append(
-                        {k.value for k in kw.value.keys if isinstance(k, ast.Constant)}
+                        {k.value for k in value.keys if isinstance(k, ast.Constant)}
                     )
     return found
 
