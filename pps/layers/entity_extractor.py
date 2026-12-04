@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from . import quote_mask
 from .extraction_context import (
     build_extraction_instructions,
     get_entity_name,
@@ -90,6 +91,7 @@ class ExtractionResult:
     entities: list[ExtractedEntity]
     relationships: list[ExtractedRelationship]
     raw_response: str  # Preserved for debugging
+    masked_blocks: int = 0  # Quoted blocks the model was not shown (quote_mask)
 
 
 # =============================================================================
@@ -150,6 +152,8 @@ class EntityExtractor:
 
         Returns:
             ExtractionResult with validated entities and relationships.
+            Marked quoted blocks are masked before the prompt is built
+            (see quote_mask.py).
 
         Raises:
             httpx.ConnectError: If the LLM endpoint is unreachable.
@@ -158,14 +162,27 @@ class EntityExtractor:
         resolved_speaker = speaker or get_speaker_from_content(text, channel)
         resolved_entity = entity_name or get_entity_name()
 
-        prompt = self._build_prompt(text, channel, resolved_speaker, resolved_entity)
+        masked_text, n_masked = quote_mask.mask_for_extraction(text)
+        if n_masked > 0:
+            logger.info("Masked %d quoted block(s) before extraction", n_masked)
+            if not quote_mask.has_own_text(
+                masked_text, quote_mask.EXTRACTION_PLACEHOLDER
+            ):
+                logger.info("Message held only quoted material; skipping extraction")
+                return ExtractionResult(
+                    entities=[], relationships=[], raw_response="", masked_blocks=n_masked
+                )
+
+        prompt = self._build_prompt(
+            masked_text, channel, resolved_speaker, resolved_entity
+        )
 
         raw = await self._call_llm(prompt)
         parsed = self._parse_response(raw)
 
         if parsed is None:
             logger.warning("Initial parse failed — retrying with simplified prompt")
-            simple_prompt = self._build_simple_prompt(text)
+            simple_prompt = self._build_simple_prompt(masked_text)
             raw = await self._call_llm(simple_prompt)
             parsed = self._parse_response(raw)
 
@@ -187,6 +204,7 @@ class EntityExtractor:
             entities=entities,
             relationships=relationships,
             raw_response=raw,
+            masked_blocks=n_masked,
         )
 
     # ------------------------------------------------------------------

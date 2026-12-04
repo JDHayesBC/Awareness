@@ -493,6 +493,7 @@ class CustomGraphLayer(PatternLayer):
             metadata = {}
         # Cleared up front so no early return leaves a stale flag behind.
         metadata["guard_flag"] = None
+        metadata["masked_blocks"] = 0
         channel = metadata.get("channel", "terminal")
         speaker = metadata.get("speaker")
         entity_name = metadata.get("entity_name")
@@ -520,6 +521,17 @@ class CustomGraphLayer(PatternLayer):
         except Exception as exc:
             logger.error("CustomGraphLayer.store: extraction failed: %s: %s", type(exc).__name__, exc)
             return False
+
+        # Quoted blocks the extractor was not shown (#424). Recorded per row so
+        # that what the mask removed can be counted and not estimated.
+        masked_blocks = getattr(result, "masked_blocks", 0) or 0
+        metadata["masked_blocks"] = masked_blocks
+        if masked_blocks:
+            logger.info(
+                "CustomGraphLayer.store: row %s: %d quoted block(s) masked before extraction",
+                src_msg_id,
+                masked_blocks,
+            )
 
         if not result.entities and not result.relationships:
             logger.debug("CustomGraphLayer.store: nothing extracted from text")
