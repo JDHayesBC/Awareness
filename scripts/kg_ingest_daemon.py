@@ -63,6 +63,33 @@ def log(msg: str) -> None:
     print(f"[{ts}] {msg}", flush=True)
 
 
+def note_masked(entity: str, msg_id, store_meta: dict, summary: dict) -> int:
+    """Report the quoted blocks the extractor was not shown for one row (#424).
+
+    The graph layer logs this count at INFO, which the WARNING level set
+    above hides, so it is reported through log() here. Reporting must never
+    change what happens to the row: nothing raised here escapes.
+    """
+    try:
+        n = int(store_meta.get("masked_blocks") or 0)
+        if n <= 0:
+            return 0
+        summary["masked_rows"] = summary.get("masked_rows", 0) + 1
+        summary["masked_blocks"] = summary.get("masked_blocks", 0) + n
+        log(f"[{entity}] row {msg_id}: {n} quoted block(s) masked before extraction")
+        return n
+    except Exception:
+        return 0
+
+
+def masked_summary(summary: dict) -> str:
+    """Tail for the per-entity Done line. Empty when nothing was masked."""
+    blocks = summary.get("masked_blocks", 0)
+    if not blocks:
+        return ""
+    return f" — {blocks} quoted block(s) masked in {summary.get('masked_rows', 0)} row(s)"
+
+
 # ─────────────────────────────────────────────
 # Configuration
 # ─────────────────────────────────────────────
@@ -368,6 +395,7 @@ async def ingest_entity(entity: str) -> dict:
                     "message_id": msg_id,
                 }
                 wrote = await layer.store(content=content, metadata=store_meta)
+                note_masked(entity, msg_id, store_meta, summary)
                 summary["processed"] += 1
                 if wrote:
                     summary["ok"] += 1
@@ -393,6 +421,7 @@ async def ingest_entity(entity: str) -> dict:
         f"[{entity}] Done: {summary['processed']} processed "
         f"({summary['ok']} ok, {summary['skipped']} no-data, {summary['errors']} errors) "
         f"in {elapsed:.1f}s — {summary['pending_after']} still pending"
+        + masked_summary(summary)
     )
 
     layer.close()
