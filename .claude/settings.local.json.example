@@ -31,6 +31,16 @@
             "timeout": 8000
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${PROJECT_ROOT}/pps/venv/bin/python ${PROJECT_ROOT}/.claude/hooks/lock_guard.py",
+            "timeout": 5000
+          }
+        ]
       }
     ],
     "PostToolUse": [
