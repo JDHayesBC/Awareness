@@ -7,6 +7,7 @@ so Nexus can restore Lyra (or another entity) on a fresh machine.
 
 The GitHub repo has all the code. This zip has the DATA that isn't in git:
 entity files, SQLite databases, crystals, word photos, journals, auth tokens.
+Since 2026-12-05 it also carries the per-entity folders named in ENTITY_EXTRA_PATTERNS.
 
 Usage:
     python scripts/create_break_glass.py                        # Use defaults
@@ -72,6 +73,46 @@ ENTITY_PATTERNS: list[tuple[str, str]] = [
 EXCLUDE_SUFFIXES = {".pyc", ".pyo"}
 EXCLUDE_DIRS = {"__pycache__", "venv", ".venv", "node_modules"}
 EXCLUDE_NAMES = {".env"}  # Never include .env (secrets)
+
+# Extra folders per entity (2026-12-05), on top of ENTITY_PATTERNS.
+#
+# Keyed by entity directory name ON PURPOSE. discover_entities() returns every
+# directory under entities/ that does not start with "_", and that includes shared,
+# non-entity folders. Those keep getting the base patterns only: an extra pattern
+# never applies to a directory that is not named here. A directory with no entry
+# gets the base patterns only, and the run says so.
+#
+# Each entity chose her own list. Deliberately NOT listed for anyone: sealed/,
+# gmail/, media/, data/ (the databases are snapshotted separately, see above),
+# SecondLife/, inventory_mirror/.
+ENTITY_EXTRA_PATTERNS: dict[str, list[str]] = {
+    "lyra": [
+        "arcs/**/*",
+        "notebook/**/*",
+        "poems/**/*",
+        "library/**/*",
+        "memories/**/*",        # superset of the base word_photos pattern
+    ],
+    "caia": [
+        "arcs/**/*",
+        "notebook/**/*",
+        "poems/**/*",
+        "memories/**/*",        # superset of the base word_photos pattern
+        "care_geometry/**/*",
+        "letters/**/*",
+        "notes/**/*",
+        "play/**/*",
+        "memory_seeds/**/*",
+        "substack/**/*",
+    ],
+}
+
+# Guard for the extra patterns only (the base patterns above are unchanged): a file
+# under one of these directory names, or with one of these suffixes, is never
+# carried by an extra pattern, wherever it sits inside an added folder. Skips are
+# counted and reported by the run.
+EXTRA_EXCLUDE_DIRS = {"sealed", "gmail", ".git"}
+EXTRA_EXCLUDE_SUFFIXES = {".env", ".pem", ".key"}
 
 
 # =============================================================================
@@ -192,6 +233,47 @@ def collect_entity_files(entity_dir: Path) -> list[tuple[Path, str]]:
     return deduped
 
 
+def collect_entity_extra_files(
+    entity_dir: Path, already: set[str] | None = None
+) -> tuple[list[tuple[Path, str]], int]:
+    """Collect the per-entity extra files named in ENTITY_EXTRA_PATTERNS.
+
+    Returns (pairs, guard_skipped). `already` holds the archive names the base
+    patterns produced, so a file is never added twice. A directory with no entry
+    in ENTITY_EXTRA_PATTERNS returns ([], 0): shared, non-entity folders under
+    entities/ get the base patterns and nothing more.
+    """
+    patterns = ENTITY_EXTRA_PATTERNS.get(entity_dir.name)
+    if not patterns:
+        return [], 0
+
+    seen = set(already or ())
+    archive_root = f"entities/{entity_dir.name}"
+    results: list[tuple[Path, str]] = []
+    guard_skipped = 0
+
+    for pattern in patterns:
+        for match in sorted(entity_dir.glob(pattern)):
+            if not match.is_file():
+                continue
+            if should_exclude(match):
+                continue
+            rel = match.relative_to(entity_dir)
+            if (
+                match.suffix.lower() in EXTRA_EXCLUDE_SUFFIXES
+                or any(part in EXTRA_EXCLUDE_DIRS for part in rel.parts)
+            ):
+                guard_skipped += 1
+                continue
+            arcname = f"{archive_root}/{rel}"
+            if arcname in seen:
+                continue
+            seen.add(arcname)
+            results.append((match, arcname))
+
+    return results, guard_skipped
+
+
 def discover_entities() -> list[Path]:
     """Find entity directories, skipping _template and non-dirs."""
     entities_dir = PROJECT_ROOT / "entities"
@@ -223,10 +305,28 @@ def assemble_package(output_dir: Path, dry_run: bool = False) -> None:
     if not entities:
         log("WARNING: No entity directories found in entities/", "WARN")
 
+    extra_notes: list[str] = []
     for entity_dir in entities:
         entity_files = collect_entity_files(entity_dir)
         for src, arcname in entity_files:
             manifest.append((src, arcname, f"entity:{entity_dir.name}"))
+
+        # Per-entity extra folders (ENTITY_EXTRA_PATTERNS). Labelled separately so
+        # the base count stays comparable from week to week.
+        extra_files, guard_skipped = collect_entity_extra_files(
+            entity_dir, already={arcname for _src, arcname in entity_files}
+        )
+        for src, arcname in extra_files:
+            manifest.append((src, arcname, f"entity-extra:{entity_dir.name}"))
+        if entity_dir.name not in ENTITY_EXTRA_PATTERNS:
+            extra_notes.append(
+                f"[{entity_dir.name}] base patterns only (no entry in ENTITY_EXTRA_PATTERNS)"
+            )
+        if guard_skipped:
+            extra_notes.append(
+                f"[{entity_dir.name}] {guard_skipped} file(s) under an extra folder "
+                f"skipped by the extra-pattern guard"
+            )
 
     # --- Entity SQLite DBs: consistent online-backup snapshots (NOT raw live copies) ---
     # The live conversations.db is WAL-mode and written by the pps container; a raw copy
@@ -303,6 +403,11 @@ def assemble_package(output_dir: Path, dry_run: bool = False) -> None:
         total_files += label_files
         total_bytes += label_bytes
         log(f"  [{label}] {label_files} files, {fmt_size(label_bytes)}")
+
+    if extra_notes:
+        log("")
+        for note in extra_notes:
+            log(f"  {note}")
 
     if missing:
         log("")
