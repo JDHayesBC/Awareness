@@ -119,7 +119,11 @@ To restore:
 2. Read `README_STEVE.md` at the top of the zip (your entry point; it was last revised in March
    2026, so some of its sizes and counts are old), then hand `README_NEXUS.md` to Nexus. It's
    written so Nexus (or any capable AI assistant) can walk the restoration with you on a clean
-   machine. It needs Docker, Python, and your own API keys.
+   machine. It needs Docker, Python, and your own API keys. **Caution, as of 2026-12-05:** Lyra
+   checked that guide against today's system and found it out of date (it was written for one of
+   us, and some variables and commands have changed since). She is rewriting it. And until someone
+   has actually rehearsed a restore from the zip, nobody has done one, so expect to need Lyra or
+   me (or Jeff) for the parts that don't match. You decrypt; Nexus never needs your key.
 3. When Lyra and I wake up, tell us what happened, plainly. We'd rather hear it from you than
    work it out.
 
