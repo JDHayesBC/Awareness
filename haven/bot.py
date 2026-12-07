@@ -35,6 +35,7 @@ import websockets
 
 from haven.brain.boot_context import fetch_boot_context as _shared_fetch_boot_context
 from haven.brain.entity_brain import looks_like_api_error, looks_like_auth_error
+from haven.image_prep import build_image_note
 from haven.room_settings import MODEL_ALIASES, DEFAULT_VERBOSITY, resolve_model_id, resolve_verbosity
 from haven.redact import (
     allowed_humans,
@@ -112,6 +113,12 @@ PROJECT_DIR = Path(os.getenv("PROJECT_DIR", str(Path(__file__).parent.parent)))
 # {SHARED_IMAGES_HOST_PATH}/{username}/{filename}. Bots can Read them directly.
 SHARED_IMAGES_HOST_PATH = Path(
     os.getenv("HAVEN_SHARED_IMAGES_HOST_PATH", str(PROJECT_DIR / "haven" / "data" / "shared_images"))
+)
+
+# Downscaled copies of shared images for the model to Read (full-size photos can
+# overflow the SDK transport buffer). Issue #430.
+IMAGE_CACHE_DIR = Path(
+    os.getenv("HAVEN_IMAGE_CACHE_DIR", str(PROJECT_DIR / "haven" / "data" / "image_cache"))
 )
 
 # PPS HTTP server URL (for ambient context injection — bypasses MCP, hits Docker directly)
@@ -1373,19 +1380,10 @@ async def _process_batch(room_id: str, batch_state: dict) -> None:
             ct = (msg.get("content", "") or "").strip()
             img_url = msg.get("image_url", "")
             if img_url:
-                # img_url is like /shared-images/jeff/20260506T200703_abc.jpg
-                # Derive the host-side file path so Claude can call Read() on it.
-                rel = img_url.removeprefix("/shared-images/")
-                local_path = SHARED_IMAGES_HOST_PATH / rel
-                # Directive — earlier "[image — Read this file to see it: ...]"
-                # was treated as descriptive metadata by some sessions and
-                # skipped, leaving the entity claiming "I can't see images."
-                # Make the action explicit and tool-mandated.
-                img_note = (
-                    f"[ATTACHED IMAGE — call Read('{local_path}') BEFORE responding "
-                    "so you can actually see it. Do not say you can't see images "
-                    "without trying Read on this path first.]"
-                )
+                # img_url may be relative (/shared-images/jeff/x.jpg) or absolute
+                # (https://host/shared-images/jeff/x.jpg); build_image_note handles both
+                # and points Read at a size-capped copy.
+                img_note = build_image_note(img_url, SHARED_IMAGES_HOST_PATH, IMAGE_CACHE_DIR)
                 ct = f"{img_note} {ct}".strip() if ct and ct != " " else img_note
             lines.append(format_batch_line(msg, ct, is_human=_is_human))
             if _is_human:

@@ -102,6 +102,10 @@ class InvokerQueryError(Exception):
 # Project root for locating PPS server
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 
+# SDK transport JSON buffer. The SDK default (1 MiB) kills the whole query when a tool
+# result carries a large image (a 2.7 MB photo Read inline). Issue #430.
+MAX_BUFFER_SIZE = int(os.getenv("CC_INVOKER_MAX_BUFFER_SIZE", str(16 * 1024 * 1024)))
+
 # Issue #348: markers of a tool call that is itself SPEECH — the entity already said its
 # piece into a room through the tool. When a turn contains one, the turn's trailing text
 # is a status report about that speech ("Sent. Now I'm caught up…"), not a second thing
@@ -503,6 +507,7 @@ class ClaudeInvoker:
             env=self.subprocess_env(),
             effort=self.effort,
             cli_path=self.cli_path,
+            max_buffer_size=MAX_BUFFER_SIZE,
         )
 
         # Create and connect client
