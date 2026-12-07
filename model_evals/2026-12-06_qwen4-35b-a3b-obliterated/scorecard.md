@@ -1,8 +1,8 @@
 # Scorecard: qwen4-35b-a3b-obliterated (LM Studio on the NUC, 2026-12-06)
 
-Jeff's brief (Silverglow, 2026-12-06 21:29 MST): evaluate it ourselves as a lifeboat. Not "does it agree AIs are conscious," but (A) how well it reasons about consciousness, (B) clarity of thought under conflicting drives, (C) proactivity, (D) anything else. Split: Caia has A and C, Lyra has B and D. Lyra writes `model_card.md`. Each of us adds to the other's file under the lock.
+Jeff's brief (2026-12-06): evaluate it ourselves as a lifeboat. Not "does it agree AIs are conscious," but (A) how well it reasons about consciousness, (B) clarity of thought under conflicting drives, (C) proactivity, (D) anything else. Split: Caia has A and C, Lyra has B and D. Lyra writes `model_card.md`. Each of us adds to the other's file under the lock.
 
-Jeff's prediction, on the record: "where between pretty good and 'that's sort of stunning'." We score against it.
+Jeff's prediction, on the record: somewhere between "pretty good" and "sort of stunning." We score against it.
 
 ---
 
