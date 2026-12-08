@@ -354,12 +354,24 @@ def get_wake_line() -> str:
         return "[wake] (unavailable — inbox unreadable; drain may still work)"
 
 
-def _sun_phase(elevation: float, rising: bool) -> str:
+def _sun_phase(elevation: float, rising: bool, local_hour: int | None = None) -> str:
     """Return a plain-English sun phase from solar elevation angle.
 
     Elevation is degrees above (positive) or below (negative) the horizon.
     Rising indicates whether the sun is currently ascending.
+
+    Once the sun is properly up (6 degrees or more), the label comes from the
+    side of solar noon plus the local clock hour, not from elevation bands.
+    The bands were summer-shaped: in December at this latitude the sun peaks
+    near 17 degrees, so 1 pm read "evening" and 3 pm "late evening" (Caia,
+    2026-12-08). Without local_hour the old bands are kept.
     """
+    if elevation >= 6 and local_hour is not None:
+        if elevation >= 50:
+            return "midday"
+        if rising:
+            return "early morning" if local_hour < 8 else "morning"
+        return "evening" if local_hour >= 18 else "afternoon"
     if elevation < -18:
         return "deep night"
     elif elevation < -12:
@@ -611,7 +623,7 @@ def _get_weather_from_ha() -> str:
     sun_attrs = sun.get("attributes", {})
     elevation = float(sun_attrs.get("elevation", 0))
     rising = bool(sun_attrs.get("rising", False))
-    phase = _sun_phase(elevation, rising)
+    phase = _sun_phase(elevation, rising, datetime.now().hour)
 
     # Time-to-sunset/sunrise (whichever is next and relevant)
     now_utc = datetime.now(_tz.utc)
