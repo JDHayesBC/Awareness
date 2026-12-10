@@ -550,4 +550,54 @@ def test_waiting_line_flags_a_passed_date_left_inside_blocked_on(tmp_path, monke
     assert arc_scan.main([]) == 0
     out = capsys.readouterr().out
     line = next(l for l in out.splitlines() if "dated" in l)
-    assert line.endswith("· resume date passed")
+    assert line.endswith("· resume date passed: ask Jeff")
+
+
+# --- blocked_since and "ask <name>" ------------------------------------------------------
+def _wl(rows, today):
+    import arc_scan
+    return arc_scan._waiting_lines(rows, today)
+
+
+def _wrow(**kw):
+    row = {"slug": "x", "stale_days": 3, "blocked_on": "Jeff: r", "waiting_on": ["Jeff"],
+           "waiting_reason": "r", "resume_when": "", "blocked_since": ""}
+    row.update(kw)
+    return row
+
+
+def test_blocked_since_past_replaces_since_touched():
+    line = _wl([_wrow(blocked_since="2026-11-23")], dt.date(2026, 12, 10))[-1]
+    assert "waiting 17d" in line and "since touched" not in line
+
+
+def test_blocked_since_absent_keeps_since_touched():
+    line = _wl([_wrow()], dt.date(2026, 12, 10))[-1]
+    assert "3d since touched" in line and "waiting " not in line
+
+
+@pytest.mark.parametrize("val", ["2026-12-20", "not a date"])
+def test_blocked_since_future_or_unparseable_falls_back(val):
+    line = _wl([_wrow(blocked_since=val)], dt.date(2026, 12, 10))[-1]
+    assert "3d since touched" in line and "waiting " not in line
+
+
+def test_expired_resume_asks_the_named_person_but_not_the_no_name_group():
+    today = dt.date(2026, 12, 10)
+    named = _wl([_wrow(resume_when="2026-12-01")], today)[-1]
+    assert named.endswith("resume date passed: ask Jeff")
+    loose = _wl([_wrow(waiting_on=[], resume_when="2026-12-01")], today)[-1]
+    assert loose.endswith("resume date passed")
+
+
+def test_blocked_since_does_not_change_parking(tmp_path, monkeypatch):
+    import arc_scan
+    today = dt.date(2026, 12, 10)
+    monkeypatch.delenv("ENTITY_NAME", raising=False)
+    for slug, resume in (("later", "2026-12-20"), ("lapsed", "2026-12-01")):
+        (tmp_path / f"{slug}.md").write_text(
+            f"---\nblocked_on: Jeff: r\nresume_when: {resume}\nblocked_since: 2026-11-01\n"
+            "last_touched: 2020-01-01\n---\n", encoding="utf-8")
+    rows = {r["slug"]: r for r in arc_scan.scan(tmp_path, today)}
+    assert rows["later"]["parked"] is True
+    assert rows["lapsed"]["parked"] is False

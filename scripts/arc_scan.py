@@ -49,6 +49,9 @@ the sibling entities' arcs are looked up (tests; default <repo>/entities).
 WAITING ON: an arc whose frontmatter has `blocked_on: <who>: <reason>` is listed under
 each name it waits on (names split on , & + / and the word "and"). Put the tripwire
 date in `resume_when:`; a date left inside the blocked_on text is read as the tripwire too.
+An optional `blocked_since: <date>` makes the line say `waiting Nd` (days since that date)
+instead of days since touched; it never affects parking. When the resume date has passed the
+line reads `resume date passed: ask <name>`, naming the person it is listed under.
 """
 
 from __future__ import annotations
@@ -528,13 +531,18 @@ def _waiting_lines(rows: list[dict], today: dt.date) -> list[str]:
     for label, members in groups:
         lines.append(f"  {label}")
         for r in members:
-            days = (f"{r['stale_days']}d since touched" if r["stale_days"] is not None
-                    else "date unknown")
+            since = first_date(r.get("blocked_since", ""))
+            if since and since <= today:
+                days = f"waiting {(today - since).days}d"
+            else:
+                days = (f"{r['stale_days']}d since touched" if r["stale_days"] is not None
+                        else "date unknown")
             line = f"    • {r['slug']:24s} {days}  {_truncate(r['waiting_reason'], 100)}"
             resume = first_date(r.get("resume_when", ""))
             if resume:
                 line += (f" · resume {resume.isoformat()}" if resume > today
-                         else " · resume date passed")
+                         else " · resume date passed"
+                         + ("" if label == NO_NAME_LABEL else f": ask {label}"))
             lines.append(line)
     return lines
 
@@ -574,6 +582,7 @@ def scan(arcs_dir: Path, today: dt.date | None = None):
             "waiting_on": waiting_on,
             "waiting_reason": waiting_reason,
             "resume_when": resume.isoformat() if resume else "",
+            "blocked_since": fm.get("blocked_since", "").strip(),
         })
     return rows
 
