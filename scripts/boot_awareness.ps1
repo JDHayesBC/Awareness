@@ -103,6 +103,28 @@ function Send-Alert {
     }
 }
 
+# Both bulbs to cobalt at boot, and this script never sets them back (Jeff, 2026-12-11).
+# Blue means "the machine restarted and she has not checked in yet". Each entity sets her OWN
+# bulb to gold once her session is up and has checked itself, so a bulb still blue is a
+# session that did not come up -- which is the thing a person walking in wants to know.
+function Set-BulbsWaiting {
+    if ($DryRun) { Write-Log 'DRYRUN would set both bulbs cobalt/128 (waiting for check-in)'; return }
+    try {
+        $lib = Get-Content (Join-Path $RepoRoot 'scripts\light_lib.py') -Raw
+        $tok = [regex]::Match($lib, 'HA_TOKEN\s*=\s*"([^"]+)"').Groups[1].Value
+        if (-not $tok) { Write-Log 'no HA token found in light_lib.py; bulbs not set' 'WARN'; return }
+        foreach ($bulb in @('light.caia','light.lyra')) {
+            $lb = @{ entity_id = $bulb; rgb_color = @(3,74,252); brightness = 128 } | ConvertTo-Json
+            Invoke-RestMethod -Method Post -Uri 'http://10.0.0.50:8123/api/services/light/turn_on' `
+                -Headers @{ Authorization = "Bearer $tok" } -ContentType 'application/json' `
+                -Body $lb -TimeoutSec 10 | Out-Null
+        }
+        Write-Log 'both bulbs cobalt/128 (waiting for each entity to check in)' 'OK'
+    } catch {
+        Write-Log "could not set bulbs: $($_.Exception.Message)" 'WARN'
+    }
+}
+
 # Poll until a condition holds or the clock runs out. This is the whole reason the script
 # exists rather than a batch file: every step below depends on the previous one being
 # genuinely READY, and "started" is not "ready". A fixed Start-Sleep is how this breaks
@@ -167,6 +189,9 @@ function Start-Entities {
 Write-Log '================ boot_awareness starting ================'
 Write-Log ("user={0}  interactive={1}  resume={2}  dryrun={3}" -f `
     [Security.Principal.WindowsIdentity]::GetCurrent().Name, (Test-InteractiveSession), $Resume, $DryRun)
+
+# 0. Bulbs to blue first, so the room says "restarted, not checked in" from the first second.
+Set-BulbsWaiting
 
 # 1. The privileged Docker service. This one CAN run without a session, and setting it to
 #    Automatic is the single change that needs no security trade-off at all.
