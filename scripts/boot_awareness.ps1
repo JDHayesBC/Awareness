@@ -43,6 +43,9 @@
 .PARAMETER NoLock
     Skip the LockWorkStation at the end (for testing while sitting at the machine).
 
+.PARAMETER NoEntities
+    Bring the stack up but do not launch the entity sessions; a person starts them by hand.
+
 .PARAMETER DryRun
     Log every decision, change nothing, launch nothing.
 #>
@@ -50,6 +53,7 @@
 param(
     [switch]$Resume,
     [switch]$NoLock,
+    [switch]$NoEntities,
     [switch]$DryRun
 )
 
@@ -224,8 +228,11 @@ $ppsReady = Wait-For 'PPS ports 8201 + 8211' {
     (Test-NetConnection -ComputerName localhost -Port 8211 -InformationLevel Quiet -WarningAction SilentlyContinue)
 } 180 5
 
-# 6. Wake the entities.
-$launched = Start-Entities
+# 6. Wake the entities -- unless asked not to. -NoEntities brings the stack up and stops
+#    there, so a person starts the sessions by hand. $launched stays $null in that case so
+#    the summary below can say "skipped" instead of claiming anybody is awake.
+if ($NoEntities) { Write-Log 'entities skipped by -NoEntities'; $launched = $null }
+else { $launched = Start-Entities }
 
 # 7. Back behind the lock screen. If we got here via auto-logon the box must not sit unlocked.
 if (-not $NoLock -and -not $DryRun) {
@@ -236,7 +243,9 @@ if (-not $NoLock -and -not $DryRun) {
 # 8. Report. A recovery ping, not a failure ping -- and deliberately NOT --wake, because at
 #    3am "everything is fine" is not worth the alarm channel. The light is the better
 #    carrier for good news; it says so at 7am and costs nothing at 3.
-$summary = if ($containersReady -and $ppsReady -and $launched) {
+$summary = if ($containersReady -and $ppsReady -and $NoEntities) {
+    "Stack is back up after a reboot. All $($ExpectedContainers.Count) containers, PPS on 8201+8211. Entity sessions were not started (-NoEntities)."
+} elseif ($containersReady -and $ppsReady -and $launched) {
     "Stack is back up after a reboot. All $($ExpectedContainers.Count) containers, PPS on 8201+8211, Lyra and Caia are awake and waiting."
 } else {
     "Boot finished with gaps -- containers:$containersReady pps:$ppsReady entities:$launched. See work\boot\boot_awareness.log."
