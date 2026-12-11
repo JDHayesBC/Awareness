@@ -206,18 +206,26 @@ if (-not $dockerReady) {
 }
 
 # 4. Containers. Most carry restart=unless-stopped and return on their own with the daemon;
-#    compose up is the safety net for any that were explicitly stopped.
-if (-not $DryRun -and (Test-Path $ComposeFile)) {
-    Write-Log 'docker compose up -d (safety net)'
-    docker compose -f $ComposeFile up -d 2>&1 | ForEach-Object { Write-Log "  compose: $_" }
+#    compose up is the safety net for any that did not. It is RETRIED on purpose: right after
+#    the daemon answers, Docker Desktop's WSL file bind mounts may not exist yet, and a
+#    container that needs one fails with "error mounting ... not a directory" (seen on the
+#    2026-12-11 test boot, 17s after the daemon came up). A later `up -d` starts it cleanly.
+$containersReady = $false
+for ($try = 1; $try -le 4 -and -not $containersReady; $try++) {
+    if (-not $DryRun -and (Test-Path $ComposeFile)) {
+        Write-Log "docker compose up -d (attempt $try of 4)"
+        docker compose -f $ComposeFile up -d 2>&1 | ForEach-Object {
+            $line = "$_"; if ($line.Length -gt 300) { $line = $line.Substring(0, 300) + '...' }
+            Write-Log "  compose: $line"
+        }
+    }
+    $containersReady = Wait-For "all expected containers (attempt $try)" {
+        $running = docker ps --format '{{.Names}}' 2>$null
+        $missing = $ExpectedContainers | Where-Object { $_ -notin $running }
+        if ($missing) { $script:LastMissing = $missing -join ', '; return $false }
+        return $true
+    } 90 10
 }
-
-$containersReady = Wait-For 'all expected containers' {
-    $running = docker ps --format '{{.Names}}' 2>$null
-    $missing = $ExpectedContainers | Where-Object { $_ -notin $running }
-    if ($missing) { $script:LastMissing = $missing -join ', '; return $false }
-    return $true
-} 240 10
 if (-not $containersReady) { Write-Log "still missing: $script:LastMissing" 'WARN' }
 
 # 5. PPS. NOTE what this proves and what it does not: an open TCP port means something is

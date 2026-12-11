@@ -8,6 +8,16 @@ DOCKER_WAIT=${DOCKER_WAIT:-900}   # seconds to wait for the daemon
 STACK_WAIT=${STACK_WAIT:-600}     # seconds to wait for PPS to listen, then go anyway
 PORT=${STACK_PORT:-8201}
 
+# Never run in the first minutes after boot. Docker answering and the port being open are
+# NOT enough: on the 2026-12-11 test boot both were true 30s in (containers auto-restart with
+# the daemon), the backup went ahead, and it stopped the stack underneath the boot script.
+BOOT_QUIET=${BOOT_QUIET:-1200}    # seconds of uptime before a stack-recreating job may run
+up=$(cut -d. -f1 /proc/uptime)
+if [ "$up" -lt "$BOOT_QUIET" ]; then
+    echo "wait_for_stack: up ${up}s, waiting until ${BOOT_QUIET}s after boot"
+    sleep $((BOOT_QUIET - up))
+fi
+
 t=0
 until docker info >/dev/null 2>&1; do
     [ "$t" -ge "$DOCKER_WAIT" ] && { echo "wait_for_stack: docker not answering after ${DOCKER_WAIT}s, giving up"; exit 1; }
