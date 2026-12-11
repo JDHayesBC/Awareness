@@ -178,13 +178,23 @@ try {
     # no-ops is worse than no watchdog: it answers the question 'are we covered?' with yes.
     # The embedded script uses no PS7-only syntax (checked: no ternary, ??, && or -Parallel),
     # so Windows PowerShell 5.1 runs it correctly. Prefer pwsh where it exists; fall back.
-    $pwshPath = (Get-Command pwsh.exe -ErrorAction SilentlyContinue).Source
+    # Get-Command returns nothing when pwsh is absent, and StrictMode throws on .Source of
+    # nothing (hit live 2026-12-11), so test the command object before reading it.
+    $pwshCmd  = Get-Command pwsh.exe -ErrorAction SilentlyContinue
+    $pwshPath = if ($pwshCmd) { $pwshCmd.Source } else { $null }
     if (-not $pwshPath -and (Test-Path 'C:\Program Files\PowerShell\7\pwsh.exe')) {
         $pwshPath = 'C:\Program Files\PowerShell\7\pwsh.exe'
     }
     $interpreter = if ($pwshPath) { $pwshPath } else { 'powershell.exe' }
     Write-Host "  interpreter: $interpreter" -ForegroundColor DarkGray
-    $action  = New-ScheduledTaskAction -Execute $interpreter -Argument "-NoProfile -WindowStyle Hidden -Command `"$script`""
+    # RUN FROM A FILE, NOT -Command (2026-12-11). The embedded script is full of double
+    # quotes; passed inline inside -Command "..." they end the argument early, so the task
+    # would register clean and run a mangled script. A file has no quoting layer.
+    $alertFile = 'C:\Users\Jeff\Claude_Projects\Awareness\work\boot\boot_alert.ps1'
+    New-Item -ItemType Directory -Force -Path (Split-Path $alertFile) | Out-Null
+    Set-Content -Path $alertFile -Value $script -Encoding UTF8
+    Write-Host "  alert script: $alertFile" -ForegroundColor DarkGray
+    $action  = New-ScheduledTaskAction -Execute $interpreter -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$alertFile`""
     $trigger = New-ScheduledTaskTrigger -AtStartup
     $trigger.Delay = 'PT3M'  # 3-minute delay after boot
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
