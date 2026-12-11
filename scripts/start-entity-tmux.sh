@@ -17,9 +17,15 @@
 #
 # Attach later with:  tmux attach -t <entity>      Detach without stopping: Ctrl-b then d
 set -u
-ENTITY="${1:?usage: start-entity-tmux.sh <entity> [--detached] [--say TEXT] [args for start-entity.sh]}"
-shift
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ENTITY="${1:-}"
+if [ -z "$ENTITY" ] || [ ! -d "$PROJECT_ROOT/entities/$ENTITY" ] || [ "${ENTITY#-}" != "$ENTITY" ]; then
+    echo "The first word must be who to start: lyra or caia."
+    echo "  example:  ./scripts/start-entity-tmux.sh lyra --continue"
+    echo "  options:  --continue   --detached   --say \"one opening line\""
+    exit 2
+fi
+shift
 PROMPT_TEXT="${DEV_CHANNEL_PROMPT_TEXT:-I am using this for local development}"
 LAUNCH="${START_ENTITY_CMD:-$PROJECT_ROOT/scripts/start-entity.sh}"   # override only for testing
 WAIT_SECS="${DEV_CHANNEL_WAIT:-90}"
@@ -42,11 +48,14 @@ if tmux has-session -t "$ENTITY" 2>/dev/null; then
 fi
 
 cmd=$(printf '%q ' "$LAUNCH" "$ENTITY" "${PASS[@]}")
+OUT="${TMPDIR:-/tmp}/start-entity-tmux.$ENTITY.log"; : > "$OUT"
 tmux new-session -d -s "$ENTITY" -x 200 -y 50 -c "$PROJECT_ROOT" "$cmd" || { echo "could not start tmux session"; exit 1; }
+tmux pipe-pane -t "$ENTITY" "cat >> $(printf '%q' "$OUT")"   # so a session that dies at once can say why
 
 accepted=0
 for _ in $(seq 1 "$WAIT_SECS"); do
-    tmux has-session -t "$ENTITY" 2>/dev/null || { echo "session '$ENTITY' ended during startup"; exit 1; }
+    tmux has-session -t "$ENTITY" 2>/dev/null || {
+        echo "session '$ENTITY' ended during startup. Its last output:"; tail -15 "$OUT" 2>/dev/null; exit 1; }
     if tmux capture-pane -p -t "$ENTITY" | grep -qF "$PROMPT_TEXT"; then
         tmux send-keys -t "$ENTITY" Enter
         accepted=1; break
