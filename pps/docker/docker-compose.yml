@@ -25,7 +25,7 @@ services:
     container_name: pps-chromadb
     restart: unless-stopped
     ports:
-      - "${CHROMA_PORT:-8200}:8000"
+      - "127.0.0.1:${CHROMA_PORT:-8200}:8000"
     volumes:
       # Note: ChromaDB stores data in /data/ (not /chroma/chroma/ as older docs suggest)
       # Bind-mount to host for persistence (Issue #131)
@@ -99,7 +99,7 @@ services:
     container_name: pps-lyra
     restart: unless-stopped
     ports:
-      - "${PPS_PORT:-8201}:8000"
+      - "127.0.0.1:${PPS_PORT:-8201}:8000"
     depends_on:
       chromadb:
         condition: service_started
@@ -174,6 +174,8 @@ services:
       - ${CLAUDE_HOME}/spaces:/app/claude_home/spaces:ro
       # Location data written by ha-location-daemon on host (Issue #218)
       - ${PROJECT_ROOT}/data/ha:/app/host_data/ha:ro
+      # Project docs, read-only: the only folder tech_ingest may read (TECH_INGEST_ROOTS default)
+      - ${PROJECT_ROOT}/docs:/app/docs:ro
       # ONNX model cache — persist across nightly container recreates so
       # anchor_search doesn't go blind after a backup-triggered recreate.
       # The model (all-MiniLM-L6-v2, ~80 MB) is downloaded once and survives
@@ -206,7 +208,7 @@ services:
     container_name: pps-caia
     restart: unless-stopped
     ports:
-      - "${PPS_CAIA_PORT:-8211}:8000"
+      - "127.0.0.1:${PPS_CAIA_PORT:-8211}:8000"
     depends_on:
       chromadb:
         condition: service_started
@@ -257,6 +259,8 @@ services:
       - ${CLAUDE_HOME}/spaces:/app/claude_home/spaces:ro
       # Location data written by ha-location-daemon on host (Issue #218)
       - ${PROJECT_ROOT}/data/ha:/app/host_data/ha:ro
+      # Project docs, read-only: the only folder tech_ingest may read (TECH_INGEST_ROOTS default)
+      - ${PROJECT_ROOT}/docs:/app/docs:ro
       # ONNX model cache — persist across nightly container recreates (same
       # fix as pps-lyra above; separate host dir per entity for isolation).
       # Linux-native path for fork-safety (see pps-lyra comment above).
@@ -279,7 +283,7 @@ services:
     container_name: observatory
     restart: unless-stopped
     ports:
-      - "${WEB_PORT:-8202}:8000"
+      - "127.0.0.1:${WEB_PORT:-8202}:8000"
     depends_on:
       chromadb:
         condition: service_started
@@ -381,7 +385,7 @@ services:
     container_name: rag-engine
     restart: unless-stopped
     ports:
-      - "${RAG_PORT:-8206}:8000"
+      - "127.0.0.1:${RAG_PORT:-8206}:8000"
     environment:
       - JINA_API_KEY=${JINA_API_KEY:-}
     volumes:
@@ -522,7 +526,7 @@ services:
       litellm-db:
         condition: service_healthy
     ports:
-      - "${LITELLM_PORT:-4000}:4000"
+      - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
     environment:
       - TZ=${TZ:-America/Los_Angeles}
       - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in pps/docker/.env}
