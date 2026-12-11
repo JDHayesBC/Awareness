@@ -134,27 +134,28 @@ function Test-InteractiveSession {
 # reboot loop will be resumed into over and over. Use -Resume when you want it; do not
 # make it the default.
 function Start-Entities {
-    $bash = 'wsl.exe'
-    $lyra = "cd /mnt/c/Users/Jeff/Claude_Projects/Awareness && ./scripts/start-entity.sh lyra"
-    $caia = "cd /mnt/c/Users/Jeff/Claude_Projects/Awareness && ./scripts/start-entity.sh caia"
-    if ($Resume) { $lyra += ' --continue'; $caia += ' --continue' }
+    # Sessions start inside tmux in WSL (scripts/start-entity-tmux.sh), which answers the
+    # development-channels prompt and types an opening line, so they come up with nobody at
+    # the keyboard. The Windows Terminal tabs below only ATTACH to them: closing a tab does
+    # not end a session, and a missing wt.exe does not stop the sessions from starting.
+    $root = '/mnt/c/Users/Jeff/Claude_Projects/Awareness'
+    $start = "$root/scripts/boot_start_entities.sh"
+    if ($Resume) { $start += ' --continue' }
 
     $wt = Get-Command wt.exe -ErrorAction SilentlyContinue
-    if ($DryRun) { Write-Log "DRYRUN would launch: lyra + caia (resume=$Resume, wt=$([bool]$wt))"; return $true }
+    if ($DryRun) { Write-Log "DRYRUN would launch in tmux: lyra + caia (resume=$Resume, wt=$([bool]$wt))"; return $true }
     try {
+        wsl.exe -- bash -lic "$start" 2>&1 | ForEach-Object { Write-Log "  entities: $_" }
+        $ok = ($LASTEXITCODE -eq 0)
+        if ($ok) { Write-Log 'entity sessions running in tmux' 'OK' }
+        else { Write-Log "entity launch reported exit $LASTEXITCODE" 'FAIL' }
         if ($wt) {
-            # One window, two named tabs -- what Jeff sees when he unlocks.
             Start-Process wt.exe -ArgumentList @(
-                '-w','0','nt','--title','Lyra',$bash,'--','bash','-lic',"`"$lyra`"",
-                ';','nt','--title','Caia',$bash,'--','bash','-lic',"`"$caia`""
+                '-w','0','nt','--title','Lyra','wsl.exe','--','bash','-lic','"tmux attach -t lyra"',
+                ';','nt','--title','Caia','wsl.exe','--','bash','-lic','"tmux attach -t caia"'
             )
-        } else {
-            Write-Log 'wt.exe not found -- falling back to two console windows' 'WARN'
-            Start-Process $bash -ArgumentList @('--','bash','-lic',"`"$lyra`"")
-            Start-Process $bash -ArgumentList @('--','bash','-lic',"`"$caia`"")
-        }
-        Write-Log 'entities launched' 'OK'
-        return $true
+        } else { Write-Log 'wt.exe not found -- sessions are up; attach by hand with: tmux attach -t lyra' 'WARN' }
+        return $ok
     } catch {
         Write-Log "entity launch FAILED: $($_.Exception.Message)" 'FAIL'
         return $false

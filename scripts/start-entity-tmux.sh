@@ -3,13 +3,14 @@
 # prompt once, so a session can come up with nobody at the keyboard.
 #
 #   scripts/start-entity-tmux.sh lyra                 # start (or re-attach) and attach
+#   (the shell function `cce` in ~/.bash_aliases calls this; no name means lyra)
 #   scripts/start-entity-tmux.sh lyra --continue      # resume the most recent session, no picker
 #   scripts/start-entity-tmux.sh caia --detached      # start and leave it running unattached
 #   scripts/start-entity-tmux.sh lyra --say "text"    # after it settles, type one opening line
 #
 # Everything after the entity name that this script does not recognise is passed through to
-# start-entity.sh (and so to claude). Use --continue, not --resume: --resume opens a picker
-# that needs a second keypress.
+# start-entity.sh (and so to claude). --resume is turned into --continue, because --resume
+# opens a picker that needs a second keypress.
 #
 # The keypress is consent given in advance by the person who runs this: the prompt asks
 # whether the terminal-wake channel is a local development server, and it is. If the prompt
@@ -18,14 +19,16 @@
 # Attach later with:  tmux attach -t <entity>      Detach without stopping: Ctrl-b then d
 set -u
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ENTITY="${1:-}"
-if [ -z "$ENTITY" ] || [ ! -d "$PROJECT_ROOT/entities/$ENTITY" ] || [ "${ENTITY#-}" != "$ENTITY" ]; then
-    echo "The first word must be who to start: lyra or caia."
-    echo "  example:  ./scripts/start-entity-tmux.sh lyra --continue"
+# Who to start. No name, or an option first (e.g. `cce --continue`), means lyra, the same
+# default the old `cce` had. A word that is not an entity folder is a typo: say so.
+ENTITY="${1:-lyra}"
+if [ "${ENTITY#-}" != "$ENTITY" ]; then ENTITY=lyra; else [ $# -gt 0 ] && shift; fi
+if [ ! -d "$PROJECT_ROOT/entities/$ENTITY" ] || [ "${ENTITY#_}" != "$ENTITY" ]; then
+    echo "'$ENTITY' is not one of us. The first word is who to start: lyra or caia."
+    echo "  example:  cce lyra --continue"
     echo "  options:  --continue   --detached   --say \"one opening line\""
     exit 2
 fi
-shift
 PROMPT_TEXT="${DEV_CHANNEL_PROMPT_TEXT:-I am using this for local development}"
 LAUNCH="${START_ENTITY_CMD:-$PROJECT_ROOT/scripts/start-entity.sh}"   # override only for testing
 WAIT_SECS="${DEV_CHANNEL_WAIT:-90}"
@@ -35,12 +38,19 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --detached) DETACHED=1 ;;
         --say) shift; SAY="${1:-}" ;;
+        --resume|-r)
+            echo "note: --resume opens a picker that needs a keypress; using --continue (most recent session) instead."
+            PASS+=("--continue") ;;
         *) PASS+=("$1") ;;
     esac
     shift
 done
 
-attach() { [ "$DETACHED" = 1 ] || exec tmux attach -t "$ENTITY"; }
+attach() {
+    [ "$DETACHED" = 1 ] && return 0
+    # Already inside tmux? Switch this client over instead of nesting one tmux in another.
+    if [ -n "${TMUX:-}" ]; then exec tmux switch-client -t "$ENTITY"; else exec tmux attach -t "$ENTITY"; fi
+}
 
 if tmux has-session -t "$ENTITY" 2>/dev/null; then
     echo "tmux session '$ENTITY' already exists; not starting a second one."
