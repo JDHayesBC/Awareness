@@ -61,6 +61,11 @@ param(
 )
 
 Set-StrictMode -Version Latest
+function Get-RegProp($obj, [string]$name) {
+    # StrictMode throws on a missing property; a registry value that is absent must read as $null.
+    $p = $obj.PSObject.Properties[$name]
+    if ($p) { $p.Value } else { $null }
+}
 $ErrorActionPreference = 'Stop'
 
 $TASK_NAME_BOOT   = 'Awareness-DockerDesktopBoot'
@@ -245,12 +250,12 @@ function Enable-AutoLogin {
 
     # Show the current state first, because "already on" here has meant "on and broken".
     $wl = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-    Write-Host "  before: AutoAdminLogon=$($wl.AutoAdminLogon) User=$($wl.DefaultUserName) Domain=$($wl.DefaultDomainName)" -ForegroundColor DarkGray
-    if ($wl.AutoAdminLogon -eq '1' -and -not $wl.DefaultPassword) {
+    Write-Host "  before: AutoAdminLogon=$(Get-RegProp $wl 'AutoAdminLogon') User=$(Get-RegProp $wl 'DefaultUserName') Domain=$(Get-RegProp $wl 'DefaultDomainName')" -ForegroundColor DarkGray
+    if ((Get-RegProp $wl 'AutoAdminLogon') -eq '1' -and -not (Get-RegProp $wl 'DefaultPassword')) {
         Write-Warn "AutoAdminLogon is already 1 with NO stored credential -- that is the broken half-state, not a working config."
     }
     # A plaintext password left by an older run of this script is a live exposure; clear it.
-    if ($wl.DefaultPassword) {
+    if ((Get-RegProp $wl 'DefaultPassword')) {
         Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name DefaultPassword -ErrorAction SilentlyContinue
         Write-Done "Removed the PLAINTEXT DefaultPassword left in the registry by an earlier run"
     }
@@ -263,12 +268,12 @@ function Enable-AutoLogin {
     # VERIFY. Do not report success from having run the installer -- that is precisely the
     # mistake this file has now made three times.
     $wl2 = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-    Write-Host "  after:  AutoAdminLogon=$($wl2.AutoAdminLogon) User=$($wl2.DefaultUserName) Domain=$($wl2.DefaultDomainName)" -ForegroundColor DarkGray
-    if ($wl2.DefaultPassword) {
+    Write-Host "  after:  AutoAdminLogon=$(Get-RegProp $wl2 'AutoAdminLogon') User=$(Get-RegProp $wl2 'DefaultUserName') Domain=$(Get-RegProp $wl2 'DefaultDomainName')" -ForegroundColor DarkGray
+    if ((Get-RegProp $wl2 'DefaultPassword')) {
         Write-Warn "DefaultPassword is present in the registry in PLAINTEXT -- Autologon should not do this. Investigate before trusting it."
     }
-    if ($wl2.AutoAdminLogon -eq '1') {
-        Write-Done "Auto-login configured for $($wl2.DefaultUserName)."
+    if ((Get-RegProp $wl2 'AutoAdminLogon') -eq '1') {
+        Write-Done "Auto-login configured for $(Get-RegProp $wl2 'DefaultUserName')."
         Write-Warn "STILL UNPROVEN until a real reboot. Registry state is not evidence that a logon completes."
         Write-Warn "The box will now hold a live session behind the lock screen; boot_awareness.ps1 locks it on the way past."
     } else {
