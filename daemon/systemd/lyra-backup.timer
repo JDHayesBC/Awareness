@@ -1,6 +1,8 @@
 [Unit]
 Description=Daily PPS backup at 4 AM
-Requires=lyra-backup.service
+# 2026-12-11: no Requires= on the service here. It started a full backup every time the timer
+# unit started, i.e. at every boot. A timer activates its service by name; Persistent=true
+# below still catches a missed 04:00 run.
 
 [Timer]
 # Run daily at 4 AM (during reflection cycle quiet time)
