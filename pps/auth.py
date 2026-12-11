@@ -38,14 +38,15 @@ STRICT_AUTH = os.getenv("PPS_STRICT_AUTH", "false").lower() == "true"
 
 # Tools that don't require authentication
 # pps_health: read-only diagnostic, no entity data
-# tech_*: shared family knowledge (Tech RAG), not entity-private
+# tech_search / tech_list: shared family knowledge (Tech RAG), read-only
 # pps_regenerate_token: has its own master-token-only auth
+# tech_ingest / tech_delete are NOT exempt: they write to the shared Tech RAG.
+# The MCP forwarder (pps/server.py) supplies the entity credential for them
+# (POST body field "token" / DELETE header X-PPS-Token).
 AUTH_EXEMPT_TOOLS = frozenset({
     "pps_health",
     "tech_search",
-    "tech_ingest",
     "tech_list",
-    "tech_delete",
     "pps_regenerate_token",
 })
 
@@ -187,8 +188,95 @@ def check_auth(provided_token: str, entity_token: str, master_token: str,
         if provided_token:
             # Wrong token is always suspicious, even in permissive mode
             print(f"[PPS Auth] WARNING: Invalid token for {tool_name} on {entity_name}'s PPS", file=sys.stderr)
-        # Missing token is expected during migration — only log at debug level
+        else:
+            # Missing token is expected during migration; keep it visible but quiet.
+            note_missing_credential(tool_name, entity_name)
         return None
+
+
+# Per-process counters for the permissive-mode "no credential" notice.
+_MISSING_CREDENTIAL_COUNTS: dict[str, int] = {}
+_MISSING_CREDENTIAL_LOG_EVERY = 100
+
+
+def note_missing_credential(tool_name: str, entity_name: str) -> bool:
+    """
+    Count a credential-less call and log it on the 1st occurrence per tool and
+    then every 100th. Returns True if a line was written. Never logs a credential.
+    """
+    count = _MISSING_CREDENTIAL_COUNTS.get(tool_name, 0) + 1
+    _MISSING_CREDENTIAL_COUNTS[tool_name] = count
+    if count == 1 or count % _MISSING_CREDENTIAL_LOG_EVERY == 0:
+        print(
+            f"[PPS Auth] NOTICE: no credential for {tool_name} on {entity_name}'s PPS "
+            f"(permissive) [count={count}]",
+            file=sys.stderr,
+        )
+        return True
+    return False
+
+
+# --- Path confinement helpers (pure; used by anchor_delete and tech_ingest) ---
+
+# Container default: nothing under /app/entity or /app/claude_home is allowed,
+# because those hold private entity data. docker-compose currently mounts no
+# docs directory, so out of the box tech_ingest accepts only files under
+# /app/docs; mount docs read-only there (or set TECH_INGEST_ROOTS) to use it.
+DEFAULT_TECH_INGEST_ROOTS = "/app/docs"
+
+
+def tech_ingest_roots_from_env() -> list[Path]:
+    """Read the tech_ingest allow-list from TECH_INGEST_ROOTS (os.pathsep-separated)."""
+    raw = os.getenv("TECH_INGEST_ROOTS", DEFAULT_TECH_INGEST_ROOTS)
+    return [Path(r) for r in raw.split(os.pathsep) if r.strip()]
+
+
+def resolve_word_photo_path(word_photos_dir: Path, filename: str) -> Path:
+    """
+    Return the path a word-photo filename refers to, or raise ValueError.
+
+    The name must be a bare file name: no separators, no "..", no NUL, and the
+    resolved path must sit directly inside the resolved word-photos directory
+    (this also rejects a symlink that points elsewhere). ".md" is appended the
+    same way the layer's delete() does, so we validate what it will touch.
+    """
+    if not filename or "\x00" in filename:
+        raise ValueError("invalid filename")
+    if "/" in filename or "\\" in filename or ".." in filename or Path(filename).is_absolute():
+        raise ValueError("filename must be a bare file name (no path separators or '..')")
+    if not filename.endswith(".md"):
+        filename = f"{filename}.md"
+    base = word_photos_dir.resolve()
+    target = (base / filename).resolve()
+    if target.parent != base:
+        raise ValueError("filename resolves outside the word-photos directory")
+    return target
+
+
+def resolve_tech_ingest_path(filepath: str, roots: list[Path]) -> Path:
+    """
+    Return the resolved path of a file allowed for tech_ingest, or raise ValueError.
+
+    Rejects: empty/NUL paths, any path component starting with "." (as given and
+    as resolved relative to its root), and anything whose resolved form is not
+    inside one of the (resolved) roots, which covers ".." and symlink escapes.
+    """
+    if not filepath or "\x00" in filepath:
+        raise ValueError("invalid filepath")
+    given = Path(filepath)
+    if any(part.startswith(".") and part not in ("/",) for part in given.parts):
+        raise ValueError("dotfiles and dot-directories are not allowed")
+    resolved = given.resolve()
+    for root in roots:
+        root_resolved = root.resolve()
+        try:
+            rel = resolved.relative_to(root_resolved)
+        except ValueError:
+            continue
+        if any(part.startswith(".") for part in rel.parts):
+            raise ValueError("dotfiles and dot-directories are not allowed")
+        return resolved
+    raise ValueError("filepath is outside the allowed ingest roots")
 
 
 # Token parameter schema — reusable in tool definitions (OPTIONAL during migration)

@@ -95,7 +95,8 @@ def _forward(tool_name: str, arguments: dict[str, Any]) -> list[TextContent]:
             return [TextContent(type="text", text=f"Error: {param_name} required")]
         url = f"{PPS_HTTP_BASE}/tools/{tool_name}/{param_value}"
         try:
-            response = requests.delete(url, timeout=30)
+            # Credential goes in a header, never the URL (URLs land in access logs).
+            response = requests.delete(url, headers={"X-PPS-Token": arguments.get("token", "")}, timeout=30)
         except requests.exceptions.ConnectionError:
             return [TextContent(type="text", text=f"Error: PPS HTTP server not reachable at {PPS_HTTP_BASE}")]
         except requests.exceptions.Timeout:
@@ -1082,7 +1083,8 @@ async def list_tools() -> list[Tool]:
                     "category": {
                         "type": "string",
                         "description": "Category tag (e.g., 'architecture', 'api', 'guide')"
-                    }
+                    },
+                    "token": TOKEN_PARAM_SCHEMA
                 },
                 "required": ["filepath"]
             }
@@ -1104,7 +1106,8 @@ async def list_tools() -> list[Tool]:
                     "doc_id": {
                         "type": "string",
                         "description": "Document ID to delete (filename without extension)"
-                    }
+                    },
+                    "token": TOKEN_PARAM_SCHEMA
                 },
                 "required": ["doc_id"]
             }

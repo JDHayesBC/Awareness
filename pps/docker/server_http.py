@@ -19,8 +19,9 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from contextlib import asynccontextmanager
+from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -32,7 +33,10 @@ from ambient_overflow import (
     sort_chronological, INLINE_CAP,
 )
 
-from auth import load_tokens, check_auth, AUTH_EXEMPT_TOOLS, validate_master_only, regenerate_entity_token
+from auth import (
+    load_tokens, check_auth, AUTH_EXEMPT_TOOLS, validate_master_only, regenerate_entity_token,
+    resolve_word_photo_path, resolve_tech_ingest_path, tech_ingest_roots_from_env,
+)
 
 
 # Request models
@@ -303,6 +307,7 @@ class TechIngestRequest(BaseModel):
     filepath: str
     category: str | None = None
     force: bool = False
+    token: str = ""
 
 
 class GetConversationContextRequest(BaseModel):
@@ -2503,11 +2508,16 @@ async def texture_search(request: TextureSearchRequest):
 
 
 @app.delete("/tools/texture_delete/{uuid}")
-async def texture_delete(uuid: str):
+async def texture_delete(uuid: str, x_pps_token: str = Header("")):
     """
     Delete a fact (edge) from the knowledge graph by UUID.
     Use UUIDs from texture_search results (source field).
+    Credential: X-PPS-Token header only (DELETE has no body; never in the URL).
     """
+    auth_error = check_auth(x_pps_token, ENTITY_TOKEN, MASTER_TOKEN, ENTITY_NAME, "texture_delete")
+    if auth_error:
+        return JSONResponse(status_code=403, content={"error": auth_error})
+
     if not uuid:
         raise HTTPException(status_code=400, detail="UUID required")
 
@@ -3442,10 +3452,18 @@ async def anchor_delete(request: AnchorDeleteRequest):
     Delete a word-photo from both disk and ChromaDB.
     Use for removing outdated or erroneous anchors.
     """
+    auth_error = check_auth(request.token, ENTITY_TOKEN, MASTER_TOKEN, ENTITY_NAME, "anchor_delete")
+    if auth_error:
+        return JSONResponse(status_code=403, content={"error": auth_error})
+
     filename = request.filename
     if not filename:
         raise HTTPException(status_code=400, detail="filename required")
-    
+    try:
+        resolve_word_photo_path(ENTITY_PATH / "memories" / "word_photos", filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid filename: {exc}")
+
     layer = layers[LayerType.CORE_ANCHORS]
     if hasattr(layer, 'delete'):
         result = await layer.delete(filename)
@@ -3479,11 +3497,15 @@ async def anchor_list(request: TokenOnlyRequest):
 
 
 @app.post("/tools/anchor_resync")
-async def anchor_resync():
+async def anchor_resync(request: TokenOnlyRequest | None = None):
     """
     Nuclear option: wipe ChromaDB collection and rebuild from disk files.
     Use when things get out of sync and you need a clean slate.
     """
+    auth_error = check_auth(request.token if request else "", ENTITY_TOKEN, MASTER_TOKEN, ENTITY_NAME, "anchor_resync")
+    if auth_error:
+        return JSONResponse(status_code=403, content={"error": auth_error})
+
     layer = layers[LayerType.CORE_ANCHORS]
     if hasattr(layer, 'resync'):
         result = await layer.resync()
@@ -3504,6 +3526,10 @@ async def crystal_delete(request: TokenOnlyRequest):
     Crystals form a chain - only the latest can be deleted to preserve integrity.
     Use when a crystal was created with errors and needs to be re-crystallized.
     """
+    auth_error = check_auth(request.token, ENTITY_TOKEN, MASTER_TOKEN, ENTITY_NAME, "crystal_delete")
+    if auth_error:
+        return JSONResponse(status_code=403, content={"error": auth_error})
+
     layer = layers[LayerType.CRYSTALLIZATION]
     result = await layer.delete_latest()
     
@@ -4024,11 +4050,18 @@ async def tech_ingest(request: TechIngestRequest):
     Automatically chunks for better retrieval.
     Use to index architecture docs, guides, design documents.
     """
+    auth_error = check_auth(request.token, ENTITY_TOKEN, MASTER_TOKEN, ENTITY_NAME, "tech_ingest")
+    if auth_error:
+        return JSONResponse(status_code=403, content={"error": auth_error})
+
     if not request.filepath:
         raise HTTPException(status_code=400, detail="filepath required")
 
-    filepath = Path(request.filepath)
-    if not filepath.exists():
+    try:
+        filepath = resolve_tech_ingest_path(request.filepath, tech_ingest_roots_from_env())
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=f"filepath not allowed: {exc}")
+    if not filepath.is_file():
         raise HTTPException(
             status_code=404,
             detail=f"File not found: {request.filepath}"
@@ -4079,17 +4112,22 @@ async def tech_list(request: TokenOnlyRequest):
 
 
 @app.delete("/tools/tech_delete/{doc_id}")
-async def tech_delete(doc_id: str):
+async def tech_delete(doc_id: str, x_pps_token: str = Header("")):
     """
     Delete a document from the Tech RAG by doc_id.
+    Credential: X-PPS-Token header only (never in the URL).
     """
+    auth_error = check_auth(x_pps_token, ENTITY_TOKEN, MASTER_TOKEN, ENTITY_NAME, "tech_delete")
+    if auth_error:
+        return JSONResponse(status_code=403, content={"error": auth_error})
+
     if not doc_id:
         raise HTTPException(status_code=400, detail="doc_id required")
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.delete(
-                f"{RAG_ENGINE_URL}/api/repos/tech-docs/documents/{doc_id}"
+                f"{RAG_ENGINE_URL}/api/repos/tech-docs/documents/{quote(doc_id, safe='')}"
             )
             resp.raise_for_status()
             data = resp.json()
