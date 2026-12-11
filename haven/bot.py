@@ -36,6 +36,7 @@ import websockets
 from haven.brain.boot_context import fetch_boot_context as _shared_fetch_boot_context
 from haven.brain.entity_brain import looks_like_api_error, looks_like_auth_error
 from haven.image_prep import build_image_note
+from haven.logsafe import log_text
 from haven.room_settings import MODEL_ALIASES, DEFAULT_VERBOSITY, resolve_model_id, resolve_verbosity
 from haven.redact import (
     allowed_humans,
@@ -422,7 +423,7 @@ async def warm_identity(inv: ClaudeInvoker) -> None:
         elapsed = time.time() - warmup_start
         print(
             f"[{ENTITY_NAME}] Identity warmed up in {elapsed:.1f}s — "
-            f"response: {resp[:100] if resp else '(empty)'}",
+            f"response: {log_text(resp) if resp else '(empty)'}",
             file=sys.stderr,
         )
     except Exception as e:
@@ -792,7 +793,7 @@ def _note_bot_text(room_id: str, username: str, content: str) -> bool:
         print(
             f"[{ENTITY_NAME}] WARNING repeat-burst breaker TRIPPED in {room_id[:8]}: "
             f"{username} posted {similar} near-identical messages in "
-            f"{REPEAT_BURST_WINDOW_SECONDS:.0f}s ({content[:80]!r}); "
+            f"{REPEAT_BURST_WINDOW_SECONDS:.0f}s ({log_text(content)}); "
             f"not responding in this room until a human speaks",
             file=sys.stderr,
         )
@@ -1558,7 +1559,7 @@ async def _process_batch(room_id: str, batch_state: dict) -> None:
                 if looks_like_api_error(response):
                     print(
                         f"[{ENTITY_NAME}] SUPPRESSED leaked API/error string "
-                        f"from={msg_source} chars={len(response)}: {response[:120]!r}",
+                        f"from={msg_source} reply={log_text(response, 120)}",
                         file=sys.stderr,
                     )
                     if looks_like_auth_error(response):
@@ -1574,7 +1575,7 @@ async def _process_batch(room_id: str, batch_state: dict) -> None:
                 if response.lstrip().lower().startswith("self-scan"):
                     print(
                         f"[{ENTITY_NAME}] SUPPRESSED self-scan leak from={msg_source} "
-                        f"chars={len(response)}: {response[:80]!r}",
+                        f"reply={log_text(response)}",
                         file=sys.stderr,
                     )
                     return

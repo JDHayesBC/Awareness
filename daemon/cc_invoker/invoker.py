@@ -48,6 +48,14 @@ from claude_agent_sdk.types import (
 
 logger = logging.getLogger(__name__)
 
+# Chat text must not reach the journal at INFO. Prefer the shared helper; if the
+# haven package is not importable in this process, fall back to length-only.
+try:
+    from haven.logsafe import log_text
+except ImportError:
+    def log_text(text, limit: int = 80) -> str:  # type: ignore[misc]
+        return f"{len(text) if text is not None else 0} chars"
+
 
 def _get_child_pids(parent_pid: int) -> list[int]:
     """Get PIDs of direct children of parent_pid using /proc.
@@ -557,8 +565,7 @@ class ClaudeInvoker:
 
                     # Log preview of startup response for verification
                     if startup_response:
-                        preview = startup_response[:200] + "..." if len(startup_response) > 200 else startup_response
-                        logger.info(f"Startup response received ({len(startup_response)} chars): {preview}")
+                        logger.info(f"Startup response received ({log_text(startup_response, 200)})")
 
                         # #357: no vocabulary check on the reply. It hardcoded 'lyra'
                         # and false-fired on well-oriented boots that don't name their
@@ -628,7 +635,7 @@ class ClaudeInvoker:
             if count_tokens:
                 self._prompt_tokens += prompt_tokens
             self._last_activity_time = datetime.now()
-            logger.debug(f"Sending query: {prompt[:100]}... (+{prompt_tokens} tokens, counted={count_tokens})")
+            logger.debug(f"Sending query: {log_text(prompt, 100)} (+{prompt_tokens} tokens, counted={count_tokens})")
 
             try:
                 # Measure wall-clock time for desync watchdog (issue #277).
@@ -688,7 +695,7 @@ class ClaudeInvoker:
                         for block in msg.content:
                             if isinstance(block, TextBlock):
                                 text_block_count += 1
-                                logger.info(f"  TextBlock #{text_block_count}: {len(block.text)} chars: {block.text[:100]}...")
+                                logger.info(f"  TextBlock #{text_block_count}: {log_text(block.text, 100)}")
                                 response_parts.append(block.text)
                             elif isinstance(block, ToolUseBlock):
                                 if response_parts:
@@ -699,9 +706,7 @@ class ClaudeInvoker:
                                 tool_block_count += 1
                                 tool_name = block.name
                                 tool_input = str(block.input)
-                                if len(tool_input) > 200:
-                                    tool_input = tool_input[:200] + "..."
-                                logger.info(f"  ToolUseBlock #{tool_block_count}: {tool_name}({tool_input})")
+                                logger.info(f"  ToolUseBlock #{tool_block_count}: {tool_name}(input {log_text(tool_input, 200)})")
                     elif isinstance(msg, ResultMessage):
                         if last_assistant_had_tools:
                             # Tool calls were in progress — more turns coming, keep reading.
@@ -737,7 +742,7 @@ class ClaudeInvoker:
                         f"STREAM DESYNC suspected (issue #277): turn #{self._turn_count + 1} "
                         f"completed in {_stream_elapsed:.3f}s — pre-buffered SDK content. "
                         f"Session will be restarted before next query. "
-                        f"Response preview: {response[:120]!r}"
+                        f"Response: {log_text(response, 120)}"
                     )
                     self._desync_suspected = True
 
@@ -747,7 +752,7 @@ class ClaudeInvoker:
                     self._response_tokens += response_tokens
                     self._turn_count += 1
 
-                logger.debug(f"Received response: {response[:100]}... (+{response_tokens} tokens, counted={count_tokens})")
+                logger.debug(f"Received response: {log_text(response, 100)} (+{response_tokens} tokens, counted={count_tokens})")
                 if count_tokens:
                     logger.debug(f"Context: {self.context_size} tokens, {self._turn_count} turns")
 
@@ -843,10 +848,7 @@ class ClaudeInvoker:
                             # Log tool calls for observability
                             tool_name = block.name
                             tool_input = str(block.input)
-                            # Truncate long inputs for readability
-                            if len(tool_input) > 200:
-                                tool_input = tool_input[:200] + "..."
-                            logger.info(f"Tool call: {tool_name}({tool_input})")
+                            logger.info(f"Tool call: {tool_name}(input {log_text(tool_input, 200)})")
                 elif isinstance(msg, ResultMessage):
                     # Log but continue — more turns may follow after tool calls complete
                     logger.debug(f"ResultMessage received (num_turns={msg.num_turns}), continuing stream")
