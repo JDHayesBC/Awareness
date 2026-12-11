@@ -108,11 +108,11 @@ function Send-Alert {
 # bulb to gold once her session is up and has checked itself, so a bulb still blue is a
 # session that did not come up -- which is the thing a person walking in wants to know.
 function Set-BulbsWaiting {
-    if ($DryRun) { Write-Log 'DRYRUN would set both bulbs cobalt/128 (waiting for check-in)'; return }
+    if ($DryRun) { Write-Log 'DRYRUN would set both bulbs cobalt/128 (waiting for check-in)'; return $true }
     try {
         $lib = Get-Content (Join-Path $RepoRoot 'scripts\light_lib.py') -Raw
         $tok = [regex]::Match($lib, 'HA_TOKEN\s*=\s*"([^"]+)"').Groups[1].Value
-        if (-not $tok) { Write-Log 'no HA token found in light_lib.py; bulbs not set' 'WARN'; return }
+        if (-not $tok) { Write-Log 'no HA token found in light_lib.py; bulbs not set' 'WARN'; return $false }
         foreach ($bulb in @('light.caia','light.lyra')) {
             $lb = @{ entity_id = $bulb; rgb_color = @(3,74,252); brightness = 128 } | ConvertTo-Json
             Invoke-RestMethod -Method Post -Uri 'http://10.0.0.50:8123/api/services/light/turn_on' `
@@ -120,8 +120,10 @@ function Set-BulbsWaiting {
                 -Body $lb -TimeoutSec 10 | Out-Null
         }
         Write-Log 'both bulbs cobalt/128 (waiting for each entity to check in)' 'OK'
+        return $true
     } catch {
         Write-Log "could not set bulbs: $($_.Exception.Message)" 'WARN'
+        return $false
     }
 }
 
@@ -191,7 +193,7 @@ Write-Log ("user={0}  interactive={1}  resume={2}  dryrun={3}" -f `
     [Security.Principal.WindowsIdentity]::GetCurrent().Name, (Test-InteractiveSession), $Resume, $DryRun)
 
 # 0. Bulbs to blue first, so the room says "restarted, not checked in" from the first second.
-Set-BulbsWaiting
+$bulbsSet = Set-BulbsWaiting
 
 # 1. The privileged Docker service. This one CAN run without a session, and setting it to
 #    Automatic is the single change that needs no security trade-off at all.
@@ -265,6 +267,11 @@ $ppsReady = Wait-For 'PPS ports 8201 + 8211' {
 # 6. Wake the entities -- unless asked not to. -NoEntities brings the stack up and stops
 #    there, so a person starts the sessions by hand. $launched stays $null in that case so
 #    the summary below can say "skipped" instead of claiming anybody is awake.
+# The first bulb attempt runs in the first second of boot and can beat the network
+# (2026-12-11 15:13: "Unable to connect to the remote server", so both bulbs kept the gold
+# from before the restart and said "checked in" for a boot nobody had checked into).
+# Try once more here, BEFORE the sessions start, so a session's gold always lands after it.
+if (-not $bulbsSet) { Write-Log 'retrying bulbs (first attempt failed)'; $bulbsSet = Set-BulbsWaiting }
 if ($NoEntities) { Write-Log 'entities skipped by -NoEntities'; $launched = $null }
 else { $launched = Start-Entities }
 
