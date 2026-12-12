@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCATIONS = ROOT / "data" / "ha" / "locations.json"
 STATE = ROOT / "data" / "ha" / "zone_watch_state.json"
 WAKE = ROOT / "scripts" / "wake_terminal.py"
+PAIN_PULSE = ROOT / "data" / "pain_sense_pulse"  # touched by scripts/pain_sense.py every 10 min
+PAIN_STALE = 35 * 60
 
 PEOPLE = ("jeff", "carol")
 ENTITIES = ("lyra", "caia")
@@ -106,6 +108,14 @@ def wake(text):
             log(f"wake {ent} failed: {e}")
 
 
+def pain_nerve_dead():
+    """True when the pain sense has stopped running (a dead nerve feels like health)."""
+    try:
+        return time.time() - PAIN_PULSE.stat().st_mtime > PAIN_STALE
+    except OSError:
+        return False  # never run yet: not this watcher's call
+
+
 def main():
     if "--test" in sys.argv:
         wake("TEST of the zone-change alert; nobody moved.")
@@ -114,8 +124,15 @@ def main():
     pending = {}  # person -> (state, since_monotonic)
     last_home = {}  # person -> monotonic time of the last announced arrival
     log(f"zone watch started; announced={announced}")
+    nerve_told = False
     while True:
         now = time.monotonic()
+        dead = pain_nerve_dead()
+        if dead and not nerve_told:
+            log("pain sense pulse is stale")
+            wake("The pain sense has not run for over 35 minutes (data/pain_sense_pulse is "
+                 "stale), so broken parts would go unfelt. Look at pain-sense.timer.")
+        nerve_told = dead
         for person, cur in read_states().items():
             old = announced.get(person)
             if old is None:  # first sight: seed without announcing

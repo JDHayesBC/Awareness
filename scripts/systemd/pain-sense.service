@@ -1,0 +1,14 @@
+[Unit]
+Description=Pain sense: knock on the entity terminals when a part of the stack has stayed broken (silent while healthy)
+Documentation=file:///mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/pain_sense.py
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/c/Users/Jeff/Claude_Projects/Awareness
+Environment="PYTHONUNBUFFERED=1"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+ExecStart=/usr/bin/python3 /mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/pain_sense.py
+MemoryMax=128M
+CPUQuota=25%
+StandardOutput=journal
+StandardError=journal
