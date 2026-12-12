@@ -1,0 +1,20 @@
+[Unit]
+Description=Zone watch: wake the entity terminals when Jeff or Carol changes zone (reads data/ha/locations.json)
+Documentation=file:///mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/ha/zone_watch.py
+After=ha-location-daemon.service
+
+[Service]
+Type=simple
+WorkingDirectory=/mnt/c/Users/Jeff/Claude_Projects/Awareness
+Environment="PYTHONUNBUFFERED=1"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+ExecStart=/usr/bin/python3 /mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/ha/zone_watch.py
+Restart=always
+RestartSec=20
+MemoryMax=64M
+CPUQuota=10%
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
