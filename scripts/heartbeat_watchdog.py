@@ -99,6 +99,26 @@ THRESHOLD_SEC = int(os.environ.get("HEARTBEAT_DARK_THRESHOLD_SEC", DEFAULT_THRES
 # our own *.json markers inside MARKER_DIR.
 PRUNE_AFTER_SEC = 7 * 24 * 60 * 60
 
+# A marker last touched before this machine booted belongs to a session the
+# reboot killed (no session_end hook runs on a reboot, so its marker is left
+# behind). It is dead, not dark: prune it without alerting. 2026-12-11: the
+# 15:13 reboot left two such markers, and at 17:21 they fired a false alert and
+# set both bulbs to colorloop while both entities were up in new sessions.
+# The margin absorbs small wall-clock steps (WSL2).
+BOOT_MARGIN_SEC = 60
+
+
+def _boot_time() -> float | None:
+    """Unix time this machine (the WSL VM) booted, or None if unreadable."""
+    try:
+        with open("/proc/stat") as f:
+            for line in f:
+                if line.startswith("btime "):
+                    return float(line.split()[1])
+    except Exception:
+        pass
+    return None
+
 # Import notify.send() from the sibling scripts/notify.py (stdlib, no venv needed).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
@@ -170,10 +190,12 @@ def evaluate(now: float) -> list[dict]:
     Record: {marker, entity, session_id, age, stale (bool), alerted (bool)}
     """
     out = []
+    boot = _boot_time()
     for m in _load_markers():
         last_seen = float(m.get("last_seen", 0) or 0)
         age = now - last_seen
         out.append({
+            "preboot": boot is not None and last_seen < boot - BOOT_MARGIN_SEC,
             "marker": m,
             "entity": m.get("entity", "?"),
             "session_id": m.get("session_id", "?"),
@@ -247,7 +269,7 @@ def run_check(now: float, dry_run: bool = False) -> dict:
         path: Path = m["_path"]
 
         # Prune ancient markers (already long-dead + already alerted).
-        if rec["age"] > PRUNE_AFTER_SEC:
+        if rec["age"] > PRUNE_AFTER_SEC or rec.get("preboot"):
             if not dry_run:
                 try:
                     path.unlink(missing_ok=True)

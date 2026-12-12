@@ -73,6 +73,7 @@ def test_alert_fires_bulb_when_ntfy_fails(monkeypatch):
 
 def _stale_marker(tmp_path, monkeypatch):
     monkeypatch.setattr(hw, "MARKER_DIR", tmp_path)
+    monkeypatch.setattr(hw, "_boot_time", lambda: None)  # machine up "forever"
     now = time.time()
     p = tmp_path / "lyra__s1.json"
     p.write_text(json.dumps({"entity": "lyra", "session_id": "s1",
@@ -96,3 +97,25 @@ def test_dry_run_never_touches_bulb(tmp_path, monkeypatch):
     hw.run_check(now, dry_run=True)
     bulb.assert_not_called()
     assert json.loads(p.read_text())["alerted_at"] is None
+
+
+def test_marker_from_before_boot_is_pruned_without_alert(tmp_path, monkeypatch):
+    """A reboot kills sessions without running session_end; their markers are dead, not dark."""
+    p, now = _stale_marker(tmp_path, monkeypatch)
+    last_seen = json.loads(p.read_text())["last_seen"]
+    monkeypatch.setattr(hw, "_boot_time", lambda: last_seen + 600)
+    alert = MagicMock(return_value=True)
+    monkeypatch.setattr(hw, "_alert", alert)
+    out = hw.run_check(now)
+    alert.assert_not_called()
+    assert out["fired"] == [] and out["pruned"] == [p.name]
+    assert not p.exists()
+
+
+def test_marker_touched_after_boot_still_alerts(tmp_path, monkeypatch):
+    p, now = _stale_marker(tmp_path, monkeypatch)
+    last_seen = json.loads(p.read_text())["last_seen"]
+    monkeypatch.setattr(hw, "_boot_time", lambda: last_seen - 600)
+    monkeypatch.setattr(hw, "_alert", MagicMock(return_value=True))
+    out = hw.run_check(now)
+    assert len(out["fired"]) == 1 and p.exists()
