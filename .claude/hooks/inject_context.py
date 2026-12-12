@@ -656,7 +656,20 @@ def _get_weather_from_ha() -> str:
     if sunset_note:
         phase_str = f"{phase} · {sunset_note}"
 
-    parts = [p for p in [temp_str + feels_str, conditions, phase_str] if p]
+    # Indoor rooms. A sensor that is missing or "unavailable" is left out;
+    # it never breaks the line.
+    rooms = []
+    for label, entity_id in (
+        ("living room", "sensor.temp_lr_temperature_2"),
+        ("bedroom", "sensor.temp_br_temperature_2"),
+    ):
+        try:
+            rooms.append(f"{label} {float(_ha_get(entity_id)['state']):.0f}°F")
+        except Exception:
+            pass
+    inside_str = f"inside: {', '.join(rooms)}" if rooms else ""
+
+    parts = [p for p in [temp_str + feels_str, conditions, phase_str, inside_str] if p]
     return "[weather] " + " · ".join(parts)
 
 
