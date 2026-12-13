@@ -86,6 +86,7 @@ CLOSET = [
     {"name": "Plaid pajama pants", "subcategory": "sleepwear",
      "attributes": '{"type": "sleepwear/lounge", "occasions": "firelit evenings, mornings, bed"}'},
     {"name": "Cream henley & charcoal lounge", "subcategory": "casual",
+     "description": "Cream long-sleeve henley. Charcoal lounge pants, cuffed at the ankle.",
      "attributes": {"occasions": "morning kitchen-island ritual"}},
     {"name": "Cream bikini", "subcategory": None,
      "attributes": '{"type": "swimwear", "occasions": "hot tub, pool"}'},
@@ -104,6 +105,9 @@ CLOSET = [
 BOOTS = {"name": "Brown walking boots", "subcategory": "casual", "description": "Leather, for the lake path."}
 JACKET = {"name": "Waxed jacket", "subcategory": None, "description": "Olive, with a hood, by the door for rain."}
 SWEATER = {"name": "Cellar-wine sweater", "subcategory": "casual", "description": "Heavy wool."}
+LEGGINGS = {"name": "Black leggings", "subcategory": "casual"}
+APRON = {"name": "Kitchen apron", "subcategory": "casual", "description": "For morning cooking in the kitchen."}
+TEE = {"name": "Dark Side tee", "subcategory": "casual", "description": "Oversized band tee."}
 
 
 def test_bed_and_tub_pick_the_right_things():
@@ -128,8 +132,11 @@ def test_cold_walk_fills_slots_when_the_closet_has_them():
     assert outfit.missing == ()
     assert outfit.picks["feet"] == ["Brown walking boots"]
     assert outfit.picks["outer"] == ["Waxed jacket"]
-    assert outfit.picks["body"][0] == "Cellar-wine sweater"
-    assert len(outfit.names) <= 3
+    # a sweater alone leaves the legs bare, so the whole outfit is offered
+    assert outfit.picks["body"] == ["Cream henley & charcoal lounge"]
+    with_leggings = dc.pick_outfit(CLOSET + [BOOTS, JACKET, SWEATER, LEGGINGS], "cold_walk")
+    assert with_leggings.picks["body"] == ["Cellar-wine sweater", "Black leggings"]
+    assert with_leggings.missing == ()
 
 
 def test_rain_wants_the_waxed_jacket_and_boots():
@@ -174,3 +181,34 @@ def test_unknown_context_and_empty_closet():
 def test_line_shape():
     line = dc.format_wardrobe_line(dc.pick_outfit(CLOSET, "bed"))
     assert line.startswith("**[wardrobe]** getting into bed · from your closet: Plaid pajama pants")
+
+
+def test_a_top_with_nothing_for_the_legs_is_a_named_gap():
+    outfit = dc.pick_outfit([SWEATER, BOOTS, JACKET], "cold_walk")
+    assert outfit.picks["body"] == ["Cellar-wine sweater"]
+    assert outfit.missing == ("legs",)
+    assert "nothing here for your legs" in dc.format_wardrobe_line(outfit)
+
+
+def test_indoors_is_a_top_and_a_bottom():
+    assert dc.pick_garments([SWEATER, LEGGINGS], "indoors") == ["Cellar-wine sweater", "Black leggings"]
+
+
+def test_apron_is_never_offered():
+    for context in ("out_of_bed", "indoors", "deck"):
+        assert "Kitchen apron" not in dc.pick_garments(CLOSET + [APRON], context)
+
+
+def test_bed_offers_the_tee_someone_sleeps_in():
+    assert "Dark Side tee" in dc.pick_garments([TEE, SWEATER], "bed")
+
+
+def test_seed_rotates_among_the_suitable_and_none_is_stable():
+    tops = [{"name": f"{c} sweater", "subcategory": "casual"} for c in ("Blue", "Green", "Red")]
+    closet = tops + [LEGGINGS]
+    assert dc.pick_garments(closet, "indoors") == dc.pick_garments(closet, "indoors")
+    seen = {dc.pick_garments(closet, "indoors", seed=n)[0] for n in range(3)}
+    assert seen == {"Blue sweater", "Green sweater", "Red sweater"}
+    # a much worse match is not rotated to the front
+    closet2 = [SWEATER, {"name": "Thin top", "description": "casual"}, LEGGINGS]
+    assert {dc.pick_garments(closet2, "indoors", seed=n)[0] for n in range(4)} == {"Cellar-wine sweater"}

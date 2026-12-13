@@ -181,7 +181,14 @@ def detect_dress_cue(text: str) -> Optional[DressCue]:
 # (clothes, feet, coat) and, when the closet has nothing for a slot the context
 # needs, says so by name instead of filling it with the nearest thing.
 
-SLOT_LABEL = {"body": "clothes", "feet": "your feet", "outer": "a coat"}
+SLOT_LABEL = {"body": "clothes", "legs": "your legs", "feet": "your feet", "outer": "a coat"}
+
+# Contexts where "clothes" means a top AND a bottom, or one thing that is both.
+_DRESSED = frozenset({"out_of_bed", "indoors", "deck", "cold_walk", "rain"})
+_BOTTOM_WORDS = ("pants", "leggings", "jeans", "trousers", "skirt", "shorts",
+                 "joggers", "sweatpants", "tights", "slacks", "culottes")
+_FULL_WORDS = ("dress", "sundress", "jumpsuit", "romper", "overalls", "gown",
+               "outfit", "set", "suit")
 
 # Which slot a thing belongs to is read off its NAME (then its filed type).
 _FEET_WORDS = ("boots", "boot", "shoes", "shoe", "sneakers", "trainers", "slippers",
@@ -190,7 +197,8 @@ _OUTER_WORDS = ("coat", "jacket", "parka", "anorak", "raincoat", "windbreaker",
                 "cloak", "poncho", "trench", "outerwear")
 # Things in the clothing list that are not something to put on for a scene.
 _NEVER = ("jewelry", "jewellery", "necklace", "collar", "historical record",
-          "time capsule", "something new", "wishlist", "shopping", "note")
+          "time capsule", "something new", "wishlist", "shopping", "note",
+          "apron")   # an apron is for cooking, and there is no cooking context yet
 
 _WARM = {"sweater": 4, "wool": 4, "knit": 3, "fleece": 4, "leggings": 3, "jeans": 3,
          "henley": 2, "long-sleeve": 2, "long sleeve": 2, "flannel": 2, "thermal": 4,
@@ -202,7 +210,8 @@ _THIN = ("swimwear", "bikini", "swim", "sundress", "lingerie", "slip", "silk",
 _CONTEXTS: dict[str, dict[str, tuple[bool, dict[str, int], tuple[str, ...]]]] = {
     "bed": {"body": (False,
                      {"sleepwear": 4, "pajama": 4, "pyjama": 4, "nightgown": 4,
-                      "bed": 3, "sleep": 3, "night": 2, "flannel": 2, "slip": 1},
+                      "bed": 3, "sleep": 3, "night": 2, "flannel": 2, "slip": 1,
+                      "tee": 2, "t-shirt": 2, "oversized": 2},
                      ("swimwear", "bikini", "swim", "sundress"))},
     "out_of_bed": {"body": (False,
                             {"lounge": 4, "morning": 3, "kitchen": 3, "robe": 3,
@@ -254,7 +263,7 @@ _CONTEXT_ALIASES = {"cold walk": "cold_walk", "out of bed": "out_of_bed",
 class Outfit:
     context: str
     picks: dict        # slot -> list of item names (may be empty lists)
-    missing: tuple     # required slots the closet has nothing for
+    missing: tuple     # slots the closet has nothing suitable for
 
     @property
     def names(self) -> list[str]:
@@ -298,13 +307,43 @@ def _slot_of(name: str, filed: str) -> str:
     return "body"
 
 
+def _body_part(name: str, desc: str = "") -> str:
+    """top, bottom, or full (one thing that covers both), read off the name."""
+    has_bottom = any(_has(w, name) for w in _BOTTOM_WORDS)
+    if any(_has(w, name) for w in _FULL_WORDS):
+        return "full"
+    joined = "&" in name or " and " in name or " with " in name or "+" in name
+    if joined and (has_bottom or any(_has(w, desc) for w in _BOTTOM_WORDS)):
+        return "full"     # "henley & charcoal lounge" is a whole outfit filed as one
+    return "bottom" if has_bottom else "top"
+
+
+def _rotate(scored: list[tuple[int, str]], k: int, seed: Optional[int]) -> list[str]:
+    """Up to k names, best first. With a seed, start at a different one of the
+    near-best each time, so the line does not turn into wallpaper."""
+    scored = sorted(scored, key=lambda s: (-s[0], s[1].lower()))
+    if not scored or k <= 0:
+        return []
+    if seed is None:
+        return [n for _, n in scored[:k]]
+    floor = scored[0][0] * 0.6
+    near = [n for sc, n in scored if sc >= floor]
+    rest = [n for sc, n in scored if sc < floor]
+    start = seed % len(near)
+    return (near[start:] + near[:start] + rest)[:k]
+
+
 def pick_outfit(items: Iterable[dict], context: str, *, cold: bool = False,
-                per_slot: int = 2, total: int = 3) -> Optional[Outfit]:
+                seed: Optional[int] = None) -> Optional[Outfit]:
     """Choose from a closet for a context. None for an unknown context.
 
     `cold` is for the deck: in the cold it needs warm clothes and covered feet.
-    Returns at most `total` names over all slots, best first within a slot, and
-    the required slots for which the closet has nothing suitable.
+    `seed` rotates among the near-best choices (pass something that changes,
+    such as the day of the year); None always gives the best first.
+
+    In a dressed context (indoors, deck, out of bed, a walk) "clothes" is a top
+    and a bottom, or one thing that is both; a top with nothing for the legs is
+    reported as a gap. Other gaps are reported for slots the context requires.
     """
     context = _CONTEXT_ALIASES.get(context.strip().lower(), context.strip().lower().replace(" ", "_"))
     slots = _CONTEXTS.get(context)
@@ -312,7 +351,9 @@ def pick_outfit(items: Iterable[dict], context: str, *, cold: bool = False,
         return None
     if context == "deck" and cold:
         slots = _COLD_DECK
+    dressed = context in _DRESSED
     by_slot: dict[str, list[tuple[int, str]]] = {slot: [] for slot in slots}
+    parts: dict[str, list[tuple[int, str]]] = {"top": [], "bottom": [], "full": []}
     for item in items:
         display = str(item.get("name") or "").strip()
         if not display:
@@ -336,27 +377,57 @@ def pick_outfit(items: Iterable[dict], context: str, *, cold: bool = False,
                 score += 2 * weight
             elif _has(word, desc):
                 score += weight
-        if score > 0:
+        if slot == "body" and dressed:
+            part = _body_part(name, desc)
+            # A plain pair of trousers matches few "wanted" words and is still
+            # what the legs need, so a bottom always counts for something.
+            if part == "bottom":
+                score = max(score, 1)
+            if score > 0:
+                parts[part].append((score, display))
+        elif score > 0:
             by_slot[slot].append((score, display))
+
     picks: dict[str, list[str]] = {}
-    for slot, scored in by_slot.items():
-        scored.sort(key=lambda s: (-s[0], s[1].lower()))
-        picks[slot] = [n for _, n in scored[:per_slot]]
-    missing = tuple(slot for slot in ("body", "feet", "outer")
-                    if slot in slots and slots[slot][0] and not picks[slot])
-    # Trim to `total`, keeping at least one per slot that has any.
-    order = ("body", "feet", "outer")
-    while sum(len(v) for v in picks.values()) > total:
-        longest = max(order, key=lambda sl: len(picks.get(sl, [])))
-        if len(picks[longest]) <= 1:
-            break
-        picks[longest].pop()
-    return Outfit(context, picks, missing)
+    missing: list[str] = []
+    if dressed:
+        top = _rotate(parts["top"], 1, seed)
+        bottom = _rotate(parts["bottom"], 1, seed)
+        full = _rotate(parts["full"], 1, seed)
+        best = lambda part: max((sc for sc, _ in parts[part]), default=0)
+        if full and (not top or best("full") >= best("top")):
+            picks["body"] = full
+        elif top and bottom:
+            picks["body"] = top + bottom
+        elif full:
+            picks["body"] = full      # a whole outfit beats a top with bare legs
+        elif top:
+            picks["body"] = top
+            missing.append("legs")
+        elif bottom:
+            picks["body"] = bottom
+        else:
+            picks["body"] = []
+            if slots["body"][0]:
+                missing.append("body")
+        for slot in ("feet", "outer"):
+            if slot in slots:
+                picks[slot] = _rotate(by_slot[slot], 1, seed)
+    else:
+        for slot in slots:
+            picks[slot] = _rotate(by_slot[slot], 2 if slot == "body" else 1, seed)
+        if "body" in slots and slots["body"][0] and not picks["body"]:
+            missing.append("body")
+    for slot in ("feet", "outer"):
+        if slot in slots and slots[slot][0] and not picks[slot]:
+            missing.append(slot)
+    return Outfit(context, picks, tuple(missing))
 
 
-def pick_garments(items: Iterable[dict], context: str, n: int = 3, *, cold: bool = False) -> list[str]:
+def pick_garments(items: Iterable[dict], context: str, *, cold: bool = False,
+                  seed: Optional[int] = None) -> list[str]:
     """Just the names, for callers that do not care about slots."""
-    outfit = pick_outfit(items, context, cold=cold, total=n)
+    outfit = pick_outfit(items, context, cold=cold, seed=seed)
     return outfit.names if outfit else []
 
 
