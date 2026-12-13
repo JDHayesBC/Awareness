@@ -745,6 +745,50 @@ def debug(msg: str):
         pass
 
 
+def get_wardrobe_line(context: str, weather_line: str) -> str:
+    """[wardrobe] line for a pending room move (issue #433). "" when none applies.
+
+    Reads the rendered [moved] / [moved?] line, asks the entity's own store for
+    its clothing, and lets pps/layers/dress_room.py decide. Shows garments and
+    asks nothing, so a false move costs one line. Never raises.
+    """
+    try:
+        if "[moved" not in context:
+            return ""
+        import importlib.util as _ilu
+        _layers = PROJECT_ROOT / "pps" / "layers"
+        _mods = {}
+        for _name in ("dress_room", "dress_cue"):
+            _spec = _ilu.spec_from_file_location(_name, _layers / f"{_name}.py")
+            _mod = _ilu.module_from_spec(_spec)
+            sys.modules[_name] = _mod
+            _spec.loader.exec_module(_mod)
+            _mods[_name] = _mod
+        _dr, _dc = _mods["dress_room"], _mods["dress_cue"]
+        _move = _dr.parse_moved_line(context)
+        if not _move:
+            return ""
+        _temp, _wet = _dr.parse_weather_line(weather_line)
+        _ctx, _cold = _dr.context_for_move(_move[0], _move[1], hour=datetime.now().hour,
+                                           temp_f=_temp, wet=_wet)
+        if _ctx is None:
+            return ""
+        _req = urllib.request.Request(
+            f"http://localhost:{PPS_PORT}/tools/inventory_list",
+            data=json.dumps({"token": ENTITY_TOKEN, "category": "clothing", "limit": 200}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(_req, timeout=3) as _resp:
+            _data = json.loads(_resp.read().decode())
+        _items = _data.get("items") if isinstance(_data, dict) else _data
+        if not _items:
+            return ""
+        return _dc.format_wardrobe_line(_dc.pick_outfit(_items, _ctx, cold=_cold))
+    except Exception as _e:
+        debug(f"wardrobe line skipped: {type(_e).__name__}: {_e}")
+        return ""
+
+
 def debug_ambient_recall(raw_context: str, final_context: str, is_summarized: bool):
     """
     Save last 3 ambient_recall results to debug log.
@@ -1484,6 +1528,17 @@ def main():
             context = context[:_wx_end + 1] + f"**{duck_line}**\n" + context[_wx_end + 1:]
         else:
             context = context + f"\n**{duck_line}**"
+
+    # Inject [wardrobe] line: garments from the closet when a room move would change
+    # clothes (#433). Sits right under the [moved] line. Empty most turns.
+    wardrobe_line = get_wardrobe_line(context, weather_line)
+    if wardrobe_line:
+        _mv = context.find("**[moved")
+        _mv_end = context.find("\n", _mv) if _mv != -1 else -1
+        if _mv_end != -1:
+            context = context[:_mv_end + 1] + wardrobe_line + "\n" + context[_mv_end + 1:]
+        else:
+            context = context + "\n" + wardrobe_line
 
     # Inject [usage] line — subscription meter proprioception (#370).
     # Sits right after [weather]; cached 5 minutes, never raises.
