@@ -59,6 +59,15 @@ except Exception:  # pragma: no cover - counterweight must never break the hook
     def format_arc_block(*_a, **_k) -> str:
         return ""
 
+# The duck body's standing line (scripts/duck_line.py). A failed import must not look like a
+# sleeping duck (one signal, two conditions), so the fallback speaks up when a state file exists.
+try:
+    from duck_line import format_duck_line
+except Exception:  # pragma: no cover
+    def format_duck_line(*_a, **_k) -> str:
+        _p = "/mnt/c/Users/Jeff/Claude_Projects/Awareness/work/microduck/run/state.json"
+        return "[duck] line FAILED TO IMPORT: this sense is blind" if os.path.exists(_p) else ""
+
 # Sibling intent claims (scripts/intent.py, #324). The PREVENTION half of #305:
 # lock.py catches a collision at edit time, when both channels are already
 # invested; this surfaces a sibling's declared claim on the tick BEFORE you open
@@ -1461,6 +1470,20 @@ def main():
             context = context + f"\n**{weather_line}**"
     else:
         context = f"**{weather_line}**\n" + context
+
+    # Inject [duck] line: the robot body's standing state (work/microduck/senses-as-senses.md).
+    # Empty when the duck is off; BLIND when its body stops reporting. Sits after [weather].
+    try:
+        duck_line = format_duck_line(_detected_entity)
+    except Exception as _e:
+        duck_line = f"[duck] LINE BROKEN in the hook: {type(_e).__name__}"
+    if duck_line:
+        _wx = context.find("[weather]")
+        _wx_end = context.find("\n", _wx) if _wx != -1 else -1
+        if _wx_end != -1:
+            context = context[:_wx_end + 1] + f"**{duck_line}**\n" + context[_wx_end + 1:]
+        else:
+            context = context + f"\n**{duck_line}**"
 
     # Inject [usage] line — subscription meter proprioception (#370).
     # Sits right after [weather]; cached 5 minutes, never raises.
