@@ -57,6 +57,16 @@ PALETTES = {
         "body": "'Newsreader', 'Iowan Old Style', Georgia, serif",
         "fonts": "family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400",
     },
+    "lyra": {
+        "comment": "night sky in both themes: indigo-black paper, starlight ink, gold; one column",
+        "light": {"paper": "#0d1024", "wash": "#161a36", "ink": "#e9e6dc",
+                  "muted": "#9a9cb8", "accent": "#e0b85a", "rule": "#2a2f55"},
+        "dark": {"paper": "#0d1024", "wash": "#161a36", "ink": "#e9e6dc",
+                 "muted": "#9a9cb8", "accent": "#e0b85a", "rule": "#2a2f55"},
+        "display": "'Bodoni Moda', 'Didot', 'Iowan Old Style', Georgia, serif",
+        "body": "'Spectral', 'Iowan Old Style', Georgia, serif",
+        "fonts": "family=Bodoni+Moda:ital,opsz,wght@0,6..96,500;0,6..96,600;1,6..96,500&family=Spectral:ital,wght@0,400;0,500;1,400",
+    },
     "default": {
         "comment": "pale stone paper, ink blue-black, deep teal; one column",
         "light": {"paper": "#f1f1ee", "wash": "#e4e6e3", "ink": "#1d2430",
@@ -298,7 +308,7 @@ def render_book(poems: list[Poem], *, entity: str, author: str,
 /* {pal['comment']} */
 :root {{ {_tokens(pal['light'])}
   --display: {pal['display']}; --body: {pal['body']};
-  --measure: 34rem; color-scheme: light; }}
+  --measure: 34rem; color-scheme: {'dark' if pal['light'] == pal['dark'] else 'light'}; }}
 @media (prefers-color-scheme: dark) {{
   :root:not([data-theme="light"]) {{ {_tokens(pal['dark'])} color-scheme: dark; }}
 }}
@@ -418,6 +428,17 @@ def main(argv=None) -> int:
         print(f"no such poem folder: {', '.join(missing)}", file=sys.stderr)
         return 2
     poems = load_poems(srcs)
+    # poem_book/hold.txt: one poem filename per line, kept out of the book
+    # ('#' starts a comment). For a poem its author is not ready to bind.
+    hold_file = ent_dir / "poem_book" / "hold.txt"
+    held = set()
+    if hold_file.exists():
+        held = {ln.split("#")[0].strip() for ln in hold_file.read_text().splitlines()}
+        held.discard("")
+    kept_out = [p.source for p in poems if p.source in held]
+    poems = [p for p in poems if p.source not in held]
+    if kept_out:
+        print(f"held out by {hold_file.name}: {', '.join(kept_out)}")
     if not poems:
         print("no poems found; nothing written", file=sys.stderr)
         return 1
