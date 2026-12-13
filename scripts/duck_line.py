@@ -33,6 +33,25 @@ def state_path() -> Path:
     return Path(os.environ.get("DUCK_STATE_FILE") or DEFAULT_STATE)
 
 
+def load_state(path: Path, tries: int = 4, wait_s: float = 0.03) -> dict:
+    """Read the state file, retrying a few times.
+
+    The writer replaces the file five times a second, and on this box the run directory is on
+    the Windows drive, where a replace is NOT atomic to a reader: for an instant the file is
+    missing or half there (seen live 2026-12-12: a walk stopped itself on "no state file").
+    So one missing or torn read proves nothing; only several in a row do.
+    """
+    err: Exception | None = None
+    for i in range(tries):
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError) as e:
+            err = e
+            if i + 1 < tries:
+                time.sleep(wait_s)
+    raise err  # type: ignore[misc]
+
+
 def _dur(s: float) -> str:
     s = max(0.0, float(s))
     if s < 90:
@@ -52,6 +71,8 @@ def _move(d: dict, verb_turn: str) -> str:
     f, l, t = d.get("fwd_m", 0.0), d.get("left_m", 0.0), d.get("turn_deg", 0.0)
     if abs(f) >= 0.01 or (abs(l) < 0.01 and abs(t) < 1):
         parts.append(f"{abs(f):.2f} m {'fwd' if f >= 0 else 'back'}")
+    elif abs(l) < 0.01 and verb_turn == "turned ":
+        parts.append("no ground")   # what the body did: say it plainly when it turned without travelling
     if abs(l) >= 0.01:
         parts.append(f"{abs(l):.2f} m {_side(l)}")
     if abs(t) >= 1:
@@ -75,7 +96,7 @@ def format_duck_line(entity: str = "caia", now: float | None = None, path: Path 
 
 def _format(entity: str, now: float, path: Path) -> str:
     try:
-        st = json.loads(path.read_text())
+        st = load_state(path)
     except FileNotFoundError:
         return ""
     except (OSError, ValueError) as e:
@@ -122,7 +143,14 @@ def _format(entity: str, now: float, path: Path) -> str:
     else:
         mv = b.get("moving")
         state = "moving" if mv else ("still" if mv is False else "motion unknown")
-        parts.append(f"{posture}, {state} {_dur(b.get('for_s', 0) + age)}" if mv is not None else f"{posture}, {state}")
+        if mv is False:  # "still" is the feet; the head idles on its own and the camera moves with it
+            state = "feet still"
+        s = f"{posture}, {state} {_dur(b.get('for_s', 0) + age)}" if mv is not None else f"{posture}, {state}"
+        if b.get("head_moving"):
+            s += ", head moving"
+        elif b.get("head_moving") is False and mv is False:
+            s += f", head still {_dur(b.get('head_for_s', 0) + age)}"
+        parts.append(s)
     lim = b.get("limited_by")
     if lim and leg:  # at rest robotd always reports "deadman"; a limit only matters while asked to move
         parts.append("limited by " + (", ".join(map(str, lim)) if isinstance(lim, (list, tuple)) else str(lim)))
@@ -133,7 +161,7 @@ def _format(entity: str, now: float, path: Path) -> str:
         when = f"ended {_dur(ago + age)} ago" if ago is not None else "before this session"
         s = f"last walk ({when}): asked {_move(last['asked'], 'turn ')}"
         if last.get("did"):
-            s += f" → went {_move(last['did'], 'turned ')}"
+            s += f" → made {_move(last['did'], 'turned ')}"
         else:
             s += " → outcome not recorded"
         if last.get("stalled"):

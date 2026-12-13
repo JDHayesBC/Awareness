@@ -40,8 +40,8 @@ def test_off_is_no_line(tmp_path):
 
 def test_fresh_state_reports_asked_versus_did(tmp_path):
     line = _line(tmp_path, _state())
-    assert line.startswith("[duck] mine (sim) · standing, still 40 s")
-    assert "asked 1.04 m fwd, turn 11° right → went 0.38 m fwd, 0.08 m right, turned 8° right" in line
+    assert line.startswith("[duck] mine (sim) · standing, feet still 40 s")
+    assert "asked 1.04 m fwd, turn 11° right → made 0.38 m fwd, 0.08 m right, turned 8° right" in line
     assert "deadman" not in line          # robotd's resting limit is not news
     assert len(line) <= duck_line.MAX_CHARS
 
