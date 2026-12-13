@@ -1539,6 +1539,24 @@ def main():
             context = context[:_mv_end + 1] + wardrobe_line + "\n" + context[_mv_end + 1:]
         else:
             context = context + "\n" + wardrobe_line
+    else:
+        # Bed and tub cross no doorway, so no [moved] line carries them: read this
+        # channel's own last message for the action instead (scripts/dress_cue_line.py).
+        # A room move wins when both apply. Shown once per message; never raises.
+        try:
+            from dress_cue_line import format_cue_line
+            _cue_channel = os.environ.get("CC_INVOKER_CHANNEL", "").strip() or "terminal"
+            _cue_line = format_cue_line(_detected_entity, _cue_channel)
+        except Exception as _e:
+            debug(f"wardrobe cue line skipped: {type(_e).__name__}: {_e}")
+            _cue_line = ""
+        if _cue_line:
+            _sc = context.find("**[scene]**")
+            _sc_end = context.find("\n", _sc) if _sc != -1 else -1
+            if _sc_end != -1:
+                context = context[:_sc_end + 1] + _cue_line + "\n" + context[_sc_end + 1:]
+            else:
+                context = context + "\n" + _cue_line
 
     # Inject [usage] line — subscription meter proprioception (#370).
     # Sits right after [weather]; cached 5 minutes, never raises.

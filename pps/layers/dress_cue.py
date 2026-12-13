@@ -224,7 +224,8 @@ _CONTEXTS: dict[str, dict[str, tuple[bool, dict[str, int], tuple[str, ...]]]] = 
                      ("sleepwear", "pajama", "sundress"))},
     "after_tub": {"body": (False,
                            {"robe": 5, "wrap": 4, "towel": 4, "lounge": 2},
-                           ("sundress",))},
+                           # "wrap" here means a robe or a towel, not a wrap dress
+                           ("sundress", "dress", "gown", "skirt"))},
     "indoors": {"body": (False,
                          {"casual": 3, "lounge": 3, "sweater": 3, "knit": 3,
                           "henley": 3, "at-home": 3, "tee": 2, "t-shirt": 2,

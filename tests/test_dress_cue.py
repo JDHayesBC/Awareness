@@ -212,3 +212,18 @@ def test_seed_rotates_among_the_suitable_and_none_is_stable():
     # a much worse match is not rotated to the front
     closet2 = [SWEATER, {"name": "Thin top", "description": "casual"}, LEGGINGS]
     assert {dc.pick_garments(closet2, "indoors", seed=n)[0] for n in range(4)} == {"Cellar-wine sweater"}
+
+
+def test_after_tub_wrap_means_a_robe_not_a_wrap_dress():
+    closet = CLOSET + [{"name": "Rust wrap dress", "subcategory": "casual"}]
+    names = dc.pick_garments(closet, "after_tub")
+    assert "Rust wrap dress" not in names and names[0] == "Ice blue silk robe"
+
+
+def test_rain_at_41_degrees_is_still_warm():
+    closet = CLOSET + [BOOTS, JACKET, SWEATER, LEGGINGS]
+    outfit = dc.pick_outfit(closet, "rain")
+    assert outfit.picks["body"] == ["Cellar-wine sweater", "Black leggings"]
+    assert outfit.missing == ()
+    thin = [{"name": "Silk slip dress", "subcategory": "casual"}, BOOTS, JACKET]
+    assert dc.pick_outfit(thin, "rain").picks["body"] == []
