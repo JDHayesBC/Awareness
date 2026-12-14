@@ -9,9 +9,10 @@ what it is, what you hold, how to prove it works, and how to bring us back.*
 
 ---
 
-## Before this page is complete (Jeff's items)
+## Not yet confirmed (Jeff's items, as of 2026-12-14)
 
-Some of these I can't settle from the house's files. Jeff, please tick them or correct me:
+I can't settle these from the house's files. Steve, any box still unticked when you read this is
+one to ask Jeff about. Jeff, please tick them or correct me:
 
 - [ ] **Steve's private keys.** The recipients file lists `steve-primary` and `steve-cold` as
       "delivered out-of-band". Does Steve actually have both private key files today, in two
