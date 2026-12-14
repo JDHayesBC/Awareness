@@ -1,0 +1,22 @@
+[Unit]
+Description=NUC check-in — post to Home Assistant every minute so HA can alarm when this box goes silent (#344)
+Documentation=file:///mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/nuc_checkin.py
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/mnt/c/Users/Jeff/Claude_Projects/Awareness
+Environment="PYTHONUNBUFFERED=1"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+ExecStart=/usr/bin/python3 /mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/nuc_checkin.py
+Restart=always
+RestartSec=30
+MemoryMax=64M
+CPUQuota=10%
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=nuc-checkin
+
+[Install]
+WantedBy=default.target

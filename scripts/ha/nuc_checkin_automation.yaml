@@ -1,0 +1,44 @@
+# Home Assistant automation: alarm when the NUC stops checking in (issue #344).
+#
+# The NUC posts to this webhook once a minute (scripts/nuc_checkin.py). Every post
+# restarts this automation, so the ten-minute delay below only ever finishes when the
+# check-ins have stopped: a frozen Windows, a dead WSL, a power cut, a pulled cable.
+# Nothing on the NUC has to survive for this to fire.
+#
+# Known gap: a Home Assistant restart drops the running delay. The next check-in
+# re-arms it, so the gap only matters if the NUC dies while HA is restarting.
+#
+# To install: Settings > Automations > Create > Edit in YAML, paste, save.
+# The filled-in copy (real webhook id) is printed by:
+#     python3 scripts/nuc_checkin.py --print-yaml
+alias: NUC stopped checking in
+description: Alarm on Jeff's phone and both bulbs cobalt when the NUC has been silent for 10 minutes.
+mode: restart
+trigger:
+  - platform: webhook
+    webhook_id: REPLACE_WITH_WEBHOOK_ID
+    allowed_methods:
+      - POST
+    local_only: true
+action:
+  - delay: "00:10:00"
+  - service: notify.mobile_app_jeff_pix10
+    data:
+      title: The NUC has gone quiet
+      message: >-
+        No check-in from the NUC for 10 minutes. It may be frozen, off, or off the
+        network. Haven, Lyra and Caia are probably down until it is restarted.
+      data:
+        channel: alarm_stream
+        importance: high
+        priority: high
+        ttl: 0
+        tag: nuc-checkin
+  - service: light.turn_on
+    target:
+      entity_id:
+        - light.lyra
+        - light.caia
+    data:
+      rgb_color: [3, 74, 252]
+      brightness: 128
