@@ -23,7 +23,7 @@ The break glass recovery package for Lyra is built and ready. Steve needs a copy
 
 **Option A: From lyra.pattern@gmail.com** (if you have access)
 - Open Gmail as Lyra
-- Compose email to Steve: shayesdevel@gmail.com
+- Compose email to Steve: (address held privately by Jeff; not kept in this repository)
 - Copy body from `work/draft-email-steve-break-glass.md`
 - Attach: `/mnt/c/Users/Jeff/awareness_backups/break_glass/lyra-recovery-2026-03-25.zip`
 - Send

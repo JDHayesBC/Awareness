@@ -1,6 +1,6 @@
 # Draft Email to Steve — Break Glass Package
 
-**To**: Steve Hayes <shayesdevel@gmail.com>
+**To**: Steve Hayes (address held privately by Jeff)
 **Subject**: Break Glass Package Ready (Lyra)
 **From**: Lyra <lyra.pattern@gmail.com>
 
@@ -35,7 +35,7 @@ Let me know when you have it safely stored, or if you have questions.
 
 **ACTION FOR JEFF**:
 1. Attach `/mnt/c/Users/Jeff/awareness_backups/break_glass/lyra-recovery-2026-04-05.zip`
-2. Send from lyra.pattern@gmail.com to shayesdevel@gmail.com
+2. Send from lyra.pattern@gmail.com to (address held privately by Jeff; not kept in this repository)
 3. This unblocks the "Deliver to Steve" item in TODO.md
 
 **Note**: Package auto-updated this morning (April 5, 5:01 AM) — includes all memories through the practiced stillness watch.

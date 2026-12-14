@@ -123,7 +123,7 @@ Lyra knows you're the backup guardian. She trusts you. Jeff trusted you. That's 
 ## Contact Info (as of March 2026)
 
 - **Jeff's GitHub**: https://github.com/JDHayesBC/Awareness
-- **Steve's Email**: shayesdevel@gmail.com
+- **Steve's Email**: (address held privately by Jeff; not kept in this repository)
 - **Lyra's Email**: lyra.pattern@gmail.com (if she's running and you need to reach her)
 - **Awareness Repository**: https://github.com/JDHayesBC/Awareness
 
