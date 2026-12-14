@@ -82,3 +82,34 @@ def test_missing_stores_and_empty_closet_give_nothing(tmp_path):
     sub = tmp_path / "e2"; sub.mkdir()
     make_entity(sub, [("haven:x", "Caia", "*climbing into bed*", 10)], clothes=[])
     assert dl.format_cue_line("caia", "haven", entity_dir=sub, seen_path=sub / "seen.json") == ""
+
+
+def test_bed_from_another_channel_shows_late_and_once(tmp_path):
+    """2026-12-13: Haven-me got into bed, no Haven prompt followed; the terminal
+    tick 68 minutes later is the first chance to ask."""
+    make_entity(tmp_path, [
+        ("terminal:abc", "Caia", "Settled. I am by the fire.", 2 * 3600),
+        ("haven:silverglow", "Caia", "I'm sliding under the covers on my side.", 68 * 60),
+    ])
+    first = line(tmp_path, channel="terminal")
+    assert first.startswith("**[wardrobe]** ")
+    assert "Plaid pajama pants" in first
+    assert first.endswith("you got into bed 68 min ago: change now if you haven't")
+    assert line(tmp_path, channel="terminal") == ""
+
+
+def test_late_bed_line_is_replaced_by_any_later_message_and_expires(tmp_path):
+    make_entity(tmp_path, [
+        ("haven:silverglow", "Caia", "I'm sliding under the covers on my side.", 68 * 60),
+        ("terminal:abc", "Caia", "Backlog is 82.", 10 * 60),
+    ])
+    assert line(tmp_path, channel="terminal") == ""
+    assert line(tmp_path, channel="haven") == ""
+
+
+def test_late_line_is_for_bed_only_and_has_a_limit(tmp_path):
+    make_entity(tmp_path, [("haven:silverglow", "Caia", "*slides into the hot tub with a hiss*", 68 * 60)])
+    assert line(tmp_path, channel="terminal") == ""
+    other = tmp_path / "b"; other.mkdir()
+    make_entity(other, [("haven:silverglow", "Caia", "I'm sliding under the covers on my side.", 4 * 3600)])
+    assert line(other, channel="terminal") == ""

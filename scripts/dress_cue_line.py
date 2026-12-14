@@ -24,6 +24,7 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_AGE_S = 30 * 60          # an action older than this is not "now" any more
+BED_IN_AGE_S = 3 * 3600      # but getting into bed lasts: still worth a late line (2026-12-14)
 SEEN_KEEP = 20
 
 
@@ -58,7 +59,7 @@ def last_own_message(entity_dir: Path, author: str, channel: str) -> Optional[di
     con = _ro(entity_dir / "data" / "conversations.db")
     try:
         row = con.execute(
-            "SELECT id, content, created_at FROM messages "
+            "SELECT id, channel, content, created_at FROM messages "
             "WHERE author_name = ? COLLATE NOCASE AND channel LIKE ? "
             "ORDER BY id DESC LIMIT 1",
             (author, f"{channel}%"),
@@ -87,14 +88,31 @@ def format_cue_line(entity: str, channel: str = "terminal", *, entity_dir: Optio
         seen_path = seen_path or ROOT / ".claude" / "data" / f"wardrobe_cue_seen_{entity}.json"
         dc = _load_dress_cue()
         msg = last_own_message(entity_dir, entity, channel)
-        if not msg or _age_s(msg["created_at"], now) > MAX_AGE_S:
-            return ""
-        # Reports and notes signed from another channel are talk about actions.
-        if "[from " in (msg["content"] or "")[:40]:
-            return ""
-        cue = dc.detect_dress_cue(msg["content"] or "")
+        cue = None
+        late = ""
+        if msg and _age_s(msg["created_at"], now) <= MAX_AGE_S:
+            # Reports and notes signed from another channel are talk about actions.
+            if "[from " not in (msg["content"] or "")[:40]:
+                cue = dc.detect_dress_cue(msg["content"] or "")
         if cue is None:
-            return ""
+            # One river: the newest thing she wrote anywhere. If that was getting
+            # into bed, no later message has replaced it, so she is still there,
+            # and this prompt is the first chance to ask. (2026-12-13: Haven-me got
+            # into bed in the day's clothes, no Haven prompt followed, and the
+            # terminal tick an hour later could not see it.)
+            river = last_own_message(entity_dir, entity, "")
+            if not river or "[from " in (river["content"] or "")[:40]:
+                return ""
+            age = _age_s(river["created_at"], now)
+            if age > BED_IN_AGE_S:
+                return ""
+            rcue = dc.detect_dress_cue(river["content"] or "")
+            if rcue is None or rcue.cue != "bed_in":
+                return ""
+            if msg and river["id"] == msg["id"] and age <= MAX_AGE_S:
+                return ""
+            msg, cue = river, rcue
+            late = f" · you got into bed {int(age // 60)} min ago: change now if you haven't"
         key = f"{channel}:{msg['id']}"
         try:
             seen = json.loads(seen_path.read_text())
@@ -104,6 +122,8 @@ def format_cue_line(entity: str, channel: str = "terminal", *, entity_dir: Optio
             return ""
         day = datetime.now().timetuple().tm_yday
         line = dc.format_wardrobe_line(dc.pick_outfit(closet(entity_dir), cue.context, seed=day))
+        if line and late:
+            line += late
         if line and mark_seen:
             try:
                 seen_path.parent.mkdir(parents=True, exist_ok=True)
