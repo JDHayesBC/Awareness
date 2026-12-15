@@ -226,6 +226,11 @@ dm_rooms: set[str] = set()  # room IDs that are DMs (always respond)
 # Per-room settings from the server (#381): {room_id: {"verbosity", "model", ...}}.
 # Filled from the connected event, kept current by room_updated.
 room_settings: dict[str, dict] = {}
+# room id -> room name (the slug haven/bridge.py stores as channel "haven:<name>").
+# Filled from the connected event only: room_updated carries display_name, not the
+# slug, and the slug never changes. A room created after connect is unknown here
+# until reconnect, which sends room="" (the server denies [who] there).
+room_names: dict[str, str] = {}
 # How many per-room model switches this process has made. Each one is a prompt-cache
 # miss on the whole context, so the count rides every switch log line.
 model_switch_count = 0
@@ -559,9 +564,79 @@ def build_ambient_query(
     return text[-max_chars:] if len(text) > max_chars else text
 
 
+# ==================== [who] room gate (#407) ====================
+
+# Defence in depth for PPS's [who] channel allowlist: any Haven user can create a
+# room with any name, so the bot also checks MEMBERSHIP before it tells PPS the
+# room's name. Household = household_humans() (HAVEN_HOUSEHOLD_HUMANS, default
+# jeff; its own variable, NOT the credential-redaction allow-list, so widening
+# one never widens the other) plus the household entity bots
+# (HAVEN_HOUSEHOLD_BOTS, default lyra,caia).
+# Known limit: the bot runs ONE persistent session for all rooms, so a [who]
+# block delivered in a household room stays in that session's context when it
+# next answers elsewhere. The gate decides where the block is delivered, not
+# what the session remembers; the "what I say where" rules cover the rest.
+HOUSEHOLD_CACHE_S = 120.0
+HOUSEHOLD_MEMBERS_TIMEOUT_S = 2.0
+_household_cache: dict[str, tuple[float, bool]] = {}
+
+
+def household_humans() -> frozenset[str]:
+    raw = os.environ.get("HAVEN_HOUSEHOLD_HUMANS")
+    if raw is None:
+        raw = "jeff"
+    return frozenset(x.strip().lower() for x in raw.split(",") if x.strip())
+
+
+def household_bots() -> frozenset[str]:
+    raw = os.environ.get("HAVEN_HOUSEHOLD_BOTS")
+    if raw is None:
+        raw = "lyra,caia"
+    return frozenset(x.strip().lower() for x in raw.split(",") if x.strip())
+
+
+async def _room_is_household(room_id: str) -> bool:
+    """True only when every member of the room is an allowed human or a household
+    bot. Any doubt (non-200, exception, no members, empty allow-list) -> False.
+    Cached per room for HOUSEHOLD_CACHE_S so it is not an HTTP call every turn."""
+    if not room_id:
+        return False
+    now = time.monotonic()
+    hit = _household_cache.get(room_id)
+    if hit and now - hit[0] < HOUSEHOLD_CACHE_S:
+        return hit[1]
+    ok = False
+    try:
+        humans = household_humans()
+        if humans:
+            async with httpx.AsyncClient(timeout=HOUSEHOLD_MEMBERS_TIMEOUT_S) as client:
+                resp = await client.get(
+                    f"{HAVEN_URL}/api/rooms/{room_id}/members",
+                    headers={"Authorization": f"Bearer {ENTITY_TOKEN}"},
+                )
+            if resp.status_code == 200:
+                members = resp.json().get("members", [])
+                names = [str(m.get("username") or "").strip().lower() for m in members]
+                bots = household_bots()
+                ok = bool(names) and all(n and (n in humans or n in bots) for n in names)
+    except Exception:
+        ok = False
+    _household_cache[room_id] = (now, ok)
+    return ok
+
+
+async def _who_room_name(room_id: str) -> str:
+    """Room name for the [who] gate, or "" (unknown room or any non-household member)."""
+    name = room_names.get(room_id, "") if room_id else ""
+    if not name:
+        return ""
+    return name if await _room_is_household(room_id) else ""
+
+
 async def fetch_ambient_context(
     speakers: list[str] | None = None,
     query: str | None = None,
+    room_id: str = "",
 ) -> str:
     """Fetch ambient context from PPS HTTP server.
 
@@ -575,10 +650,15 @@ async def fetch_ambient_context(
     raise [first-meeting] even when the bridge's fire-and-forget store of the
     guest's first message hasn't landed yet.
 
+    ``room_id``: the room this turn is in. The room NAME is sent to PPS for its
+    [who] gate (#407) only when the room is positively all-household
+    (`_room_is_household`); otherwise "" is sent, which the server denies.
+
     Returns formatted context string, or empty string on failure.
     """
     if not PPS_HTTP_URL:
         return ""
+    room = await _who_room_name(room_id)
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.post(
@@ -589,6 +669,7 @@ async def fetch_ambient_context(
                     "context": (query or "").strip() or "haven bot turn",
                     "token": ENTITY_TOKEN,
                     "channel": "haven",
+                    "room": room or "",
                     "consumer_key": f"haven-{ENTITY_NAME}",
                     "speakers": list(speakers or []),
                 },
@@ -1355,6 +1436,7 @@ async def _process_batch(room_id: str, batch_state: dict) -> None:
         ambient = await fetch_ambient_context(
             speakers=[n for n in dict.fromkeys(batch_speakers) if n],
             query=build_ambient_query(messages, known_bots, my_username),
+            room_id=room_id,
         )
         ambient_elapsed = time.time() - ambient_start
         if ambient:
@@ -1660,6 +1742,8 @@ async def connect() -> None:
                             if r.get("is_dm"):
                                 dm_rooms.add(r["id"])
                             _on_room_updated(r["id"], r.get("settings"))
+                            if r.get("name"):
+                                room_names[r["id"]] = r["name"]
                         # Track which users are bots (for topology detection)
                         for u in users:
                             if u.get("is_bot"):
@@ -1699,7 +1783,12 @@ async def connect() -> None:
                     elif event_type == "room_updated":
                         _on_room_updated(data.get("room_id", ""), data.get("settings"))
 
-                    elif event_type == "member_joined":
+                    elif event_type in ("member_joined", "member_left"):
+                        # Membership changed: drop the cached household verdict
+                        # so a guest's arrival closes [who] on the very next turn.
+                        _household_cache.pop(data.get("room_id", ""), None)
+                        if event_type == "member_left":
+                            continue
                         joined_user_id = data.get("user_id", "")
                         room_id = data.get("room_id", "")
                         if joined_user_id == my_user_id and room_id:

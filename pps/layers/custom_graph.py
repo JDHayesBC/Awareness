@@ -401,6 +401,341 @@ def _build_recall_query(
 
 
 # ─────────────────────────────────────────────
+# Ambient [who] lane (issue #407)
+#
+# A separate lane OUTSIDE the three scored recall slots: when the incoming
+# prompt names a known Person, surface the opening of that person's curated
+# description (Entity.summary) so the entity doesn't guess from three stray
+# edges. Deterministic and cheap: a cached name list + a word-boundary regex.
+# No embeddings, no LLM. Pure helpers here; the Neo4j-touching method is
+# CustomGraphLayer.who_for_ambient.
+# ─────────────────────────────────────────────
+
+# Entity types the lane covers. Add more here later (e.g. "Pet").
+_WHO_ENTITY_TYPES: tuple[str, ...] = ("Person",)
+_WHO_CAP = 2                 # people per turn
+_WHO_MAX_CHARS = 280         # description opening, ~whole sentences
+_WHO_COOLDOWN_CALLS = 15     # don't repeat a person within this many ambient calls
+_WHO_MIN_NAME_LEN = 3
+_WHO_BLANK_MIN_DEGREE = 20   # blank-description line only for nodes with at least this many edges
+_WHO_CACHE_TTL_S = 300.0     # name-list cache lifetime (a few minutes)
+_WHO_FAIL_BACKOFF_S = 60.0   # after a failed refresh, don't retry for this long
+
+_WHO_ENTITIES_QUERY = """
+MATCH (e:Entity {group_id: $gid})
+WHERE e.entity_type IN $types
+RETURN e.uuid AS uuid, e.name AS name, e.entity_type AS entity_type,
+       e.summary AS summary,
+       toString(e.summary_updated_at) AS summary_updated_at,
+       toString(e.curated_at) AS curated_at,
+       COUNT { (e)-[:RELATES_TO]-() } AS degree
+"""
+
+_CODE_FENCE_RE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+_CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
+_DECORATION_RE = re.compile(r"^(.*?)\s*\([^)]*\)\s*$")
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])[\"')\]”’]*\s+")
+
+
+def who_enabled() -> bool:
+    """PPS_WHO_LINE env switch: on by default; "0"/"false"/"off"/"no" disables."""
+    return os.environ.get("PPS_WHO_LINE", "1").strip().lower() not in (
+        "0", "false", "off", "no", "",
+    )
+
+
+def strip_code(text: str) -> str:
+    """Remove fenced code blocks and `backtick spans` before name matching."""
+    text = _CODE_FENCE_RE.sub(" ", text or "")
+    return _CODE_SPAN_RE.sub(" ", text)
+
+
+def opening_sentences(text: str, limit: int = _WHO_MAX_CHARS) -> str:
+    """Whole sentences from the start of `text` totalling at most ~`limit` chars.
+
+    Never cuts mid-sentence unless the first sentence alone exceeds `limit`;
+    then cuts at a word boundary and adds an ellipsis.
+    """
+    # Curated descriptions sometimes open with a markdown heading line
+    # ("# What I Remember About X"); a heading is a title, not a sentence.
+    lines = (text or "").splitlines()
+    while lines and (not lines[0].strip() or lines[0].lstrip().startswith("#")):
+        lines.pop(0)
+    flat = " ".join(" ".join(lines).split())
+    if not flat:
+        return ""
+    sentences = _SENTENCE_END_RE.split(flat)
+    out = ""
+    for s in sentences:
+        cand = f"{out} {s}".strip() if out else s
+        if len(cand) <= limit:
+            out = cand
+            continue
+        break
+    if out:
+        return out
+    first = sentences[0]
+    cut = first[:limit].rsplit(" ", 1)[0].rstrip(",;:- ")
+    return (cut or first[:limit]) + "…"
+
+
+def _alias_resolve(name: str) -> str:
+    """Canonical lowercase name for an alias (or the name itself)."""
+    low = (name or "").strip().lower()
+    return KNOWN_ALIASES.get(low, low).lower()
+
+
+# Names that are also ordinary English words. A capitalised match of one of
+# these at the very start of a sentence ("Night falls.", "Will you...") is
+# ambiguous, so it only counts when the name also appears capitalised
+# mid-sentence somewhere in the same prompt.
+# Each deployment adds its own (short names, nicknames that are words) with env
+# PPS_WHO_EXACT_CASE_NAMES, comma-separated; read once at import.
+_WHO_COMMON_WORD_NAMES: frozenset[str] = frozenset({
+    "night", "dash", "will", "may", "grace", "hope", "bill", "mark",
+    "rose", "joy", "art", "test",
+}) | frozenset(
+    x.strip().lower()
+    for x in os.environ.get("PPS_WHO_EXACT_CASE_NAMES", "").split(",")
+    if x.strip()
+)
+
+# Channels allowed to carry [who]; env PPS_WHO_CHANNELS (comma-separated exact
+# entries) overrides. Default-deny: a description can hold private family facts.
+# Entries match EXACTLY. There is deliberately no prefix or suffix form: any
+# Haven user can create a room with any name. Family rooms only; a direct room
+# with anyone outside the household is not listed.
+_WHO_DEFAULT_CHANNELS = (
+    # "terminal:console" is the interactive terminal session ONLY: the hook adds
+    # room="console" when start-entity.sh's TERMINAL_WAKE marker is in its
+    # environment. A bare "terminal" is what ANY Claude Code session without
+    # CC_INVOKER_CHANNEL reports (the old Discord daemon's included), so it is
+    # deliberately not listed.
+    "terminal:console,haven:silverglow,haven:dm-jeff-lyra,"
+    "haven:dm-jeff-caia,haven:dm-lyra-caia"
+)
+_SENTENCE_LEAD_CHARS = " \t\"'\u201c\u2018*_("
+_WHO_SCAN_CHARS = 4000       # only the first N chars of the prompt are scanned
+_WHO_NAME_MAX = 60           # rendered name cap
+_WHO_BLOCK_MAX = 700         # hard cap on the whole [who] block
+
+# Never described by this automatic lane, whatever the prompt says (env
+# PPS_WHO_EXCLUDE, comma-separated, case-insensitive; default none). For a
+# person whose description should only ever come up when deliberately asked
+# for. The names are deployment data, so they live in the env, not here.
+_WHO_DEFAULT_EXCLUDE = ""
+
+
+def who_exclusions() -> set[str]:
+    """Lowercase names the lane never describes (PPS_WHO_EXCLUDE)."""
+    raw = os.environ.get("PPS_WHO_EXCLUDE")
+    if raw is None:
+        raw = _WHO_DEFAULT_EXCLUDE
+    return {x.strip().lower() for x in raw.split(",") if x.strip()}
+
+
+def who_gate_key(channel: str | None, room: str | None = "") -> str:
+    """Channel string the [who] gate checks: "<channel>:<room>" when a room is
+    named (Haven: "haven:silverglow"), otherwise the bare channel."""
+    ch = (channel or "").strip()
+    rm = (room or "").strip()
+    return f"{ch}:{rm}" if ch and rm else ch
+
+
+def who_channel_allowed(channel: str | None) -> bool:
+    """True when `channel` matches the PPS_WHO_CHANNELS allowlist.
+
+    Exact match only: no prefix form and no `:suffix` form, so
+    "haven:silverglow:x" and a bare "terminal" are both denied under the
+    defaults. Empty or unknown channel is denied.
+
+    This gate is advisory, not authentication: `channel` and `room` are strings
+    the caller supplies. It keeps honest callers (hook, Haven bot, SL, voice)
+    in their lanes; it does not stop someone who can already reach this server,
+    who could call texture_search for the same text anyway.
+    """
+    ch = (channel or "").strip().lower()
+    if not ch:
+        return False
+    raw = os.environ.get("PPS_WHO_CHANNELS")
+    if raw is None:
+        raw = _WHO_DEFAULT_CHANNELS
+    for p in (x.strip().lower() for x in raw.split(",")):
+        if p and ch == p:
+            return True
+    return False
+
+
+def _norm_ws(text: str) -> str:
+    return " ".join((text or "").split())
+
+
+def build_who_index(people: list[dict]) -> dict[str, dict]:
+    """Map lowercase, whitespace-normalised NAME -> best Person row.
+
+    Names only: KNOWN_ALIASES is a global table of role words (wife, sister,
+    mom...) and is deliberately NOT used to match mentions (it is still used
+    on the exclusion side). When several nodes answer to the same name (exact
+    name plus decorated variants "X (something)", reachable by their
+    undecorated base), the one WITH description text wins; among those the
+    exact-name node, then the longest text. If none has text the exact-name
+    node stands in, so the blank line is only used when every candidate is
+    blank. Malformed rows (non-string name/summary) are skipped one by one.
+    """
+    def rank(row: dict) -> tuple:
+        text = (row.get("summary") or "").strip()
+        return (0 if text else 1, 0 if row["_exact"] else 1, -len(text))
+
+    best: dict[str, dict] = {}
+    for row in people:
+        try:
+            name = _norm_ws(row.get("name"))
+            summ = row.get("summary")
+            if not isinstance(row.get("name"), str) or (summ is not None and not isinstance(summ, str)):
+                continue
+            if len(name) < _WHO_MIN_NAME_LEN:
+                continue
+            m = _DECORATION_RE.match(name)
+            keys = [(name.lower(), True)]
+            if m and len(m.group(1)) >= _WHO_MIN_NAME_LEN:
+                keys.append((m.group(1).lower(), False))
+            for key, exact in keys:
+                cand = dict(row, _exact=exact)
+                cur = best.get(key)
+                if cur is None or rank(cand) < rank(cur):
+                    best[key] = cand
+        except Exception:
+            continue
+    return best
+
+
+def _display_for_key(key: str, row: dict) -> str:
+    """The stored spelling (whitespace-normalised) a key stands for."""
+    name = _norm_ws(row.get("name"))
+    if name.lower() == key:
+        return name
+    m = _DECORATION_RE.match(name)
+    return m.group(1) if m and m.group(1).lower() == key else name
+
+
+def compile_who_pattern(index: dict[str, dict]):
+    """One compiled regex for every name in `index` (None when empty).
+
+    Ordinary names match case-insensitively as whole words. Names in
+    _WHO_COMMON_WORD_NAMES match only in their exact stored case, so "WILL"
+    and "night" never match Will / Night.
+    """
+    if not index:
+        return None
+    alts = []
+    for k in sorted(index, key=len, reverse=True):  # longest first: "jeff hayes" before "jeff"
+        if k in _WHO_COMMON_WORD_NAMES:
+            alts.append(re.escape(_display_for_key(k, index[k])).replace(r"\ ", r"\s+"))
+        else:
+            alts.append("(?i:" + re.escape(k).replace(r"\ ", r"\s+") + ")")
+    return re.compile(r"(?<!\w)(?:" + "|".join(alts) + r")(?!\w)")
+
+
+def _at_sentence_start(text: str, pos: int) -> bool:
+    """True when `pos` begins a sentence: start of text, or after . ! ? or a
+    newline, ignoring leading whitespace, quotes, asterisks."""
+    i = pos
+    while i > 0 and text[i - 1] in _SENTENCE_LEAD_CHARS:
+        i -= 1
+    return i == 0 or text[i - 1] in ".!?\n"
+
+
+def find_who_mentions(
+    prompt: str,
+    index: dict[str, dict],
+    exclude_names: set[str] | list[str] | tuple[str, ...] = (),
+    cap: int = _WHO_CAP,
+    pattern=None,
+) -> list[dict]:
+    """People named in `prompt`, in order of first mention, at most `cap`.
+
+    Whole-word and case-insensitive ("sam" matches Sam), except names in
+    _WHO_COMMON_WORD_NAMES (exact stored case, and not counted when every
+    occurrence is at the start of a sentence). Only the first _WHO_SCAN_CHARS
+    of the code-stripped prompt are scanned. `exclude_names` are compared
+    after alias resolution, so an excluded "Jeff" also excludes a node named
+    "Jeff Hayes". `pattern` is the precompiled regex for `index`.
+    """
+    if not prompt or not index:
+        return []
+    if pattern is None:
+        pattern = compile_who_pattern(index)
+    if pattern is None:
+        return []
+    text = strip_code(prompt)[:_WHO_SCAN_CHARS]
+    excluded = {_alias_resolve(n) for n in exclude_names if n}
+    hits: dict[str, dict] = {}
+    for m in pattern.finditer(text):
+        row = index.get(_norm_ws(m.group(0)).lower())
+        if row is None:
+            continue
+        uid = row.get("uuid") or row.get("name")
+        h = hits.setdefault(uid, {"row": row, "first": m.start(), "mid": False})
+        if not _at_sentence_start(text, m.start()):
+            h["mid"] = True
+    found: list[dict] = []
+    for h in sorted(hits.values(), key=lambda h: h["first"]):
+        row = h["row"]
+        name = _norm_ws(row.get("name")).lower()
+        base = (_DECORATION_RE.match(name) or [None, name])[1].lower()
+        if name in excluded or base in excluded or _alias_resolve(name) in excluded:
+            continue
+        if base in _WHO_COMMON_WORD_NAMES and not h["mid"]:
+            continue
+        found.append(row)
+        if len(found) >= cap:
+            break
+    return found
+
+
+def _who_date(row: dict) -> str:
+    """YYYY-MM-DD of the last description write, only from description-specific
+    properties (summary_updated_at, curated_at). The generic `updated_at` is
+    deliberately NOT used: it moves on every re-mention, not on edits."""
+    for key in ("summary_updated_at", "curated_at"):
+        v = (row.get(key) or "").strip()
+        if v and v.lower() != "null" and re.match(r"\d{4}-\d{2}-\d{2}", v):
+            return v[:10]
+    return ""
+
+
+def render_who_line(row: dict) -> str:
+    """One `[who]` line for a Person row. A blank description gets a pointer
+    only when the node's `degree` >= _WHO_BLANK_MIN_DEGREE; otherwise "" (no line)."""
+    name = _norm_ws(row.get("name"))
+    if len(name) > _WHO_NAME_MAX:
+        name = name[: _WHO_NAME_MAX - 1].rstrip() + "…"
+    desc = opening_sentences(row.get("summary") or "")
+    if not desc:
+        try:
+            degree = int(row.get("degree") or 0)
+        except (TypeError, ValueError):
+            degree = 0
+        if degree < _WHO_BLANK_MIN_DEGREE:
+            return ""  # blank AND barely connected: junk node, say nothing
+        hint = name.replace('"', "")
+        return (
+            f'· {name}: known person, no description on file. '
+            f'Search before you guess: texture_search("{hint}")'
+        )
+    date = _who_date(row)
+    suffix = f" (written {date}, may be stale)" if date else " (undated)"
+    return f"· {name}: {desc}{suffix}"
+
+
+def render_who_block(lines: list[str]) -> str:
+    """The `**[who]**` block; empty string when there is nothing to say."""
+    if not lines:
+        return ""
+    return "\n".join(["**[who]**", *lines])
+
+
+# ─────────────────────────────────────────────
 # Main class
 # ─────────────────────────────────────────────
 
@@ -931,6 +1266,106 @@ class CustomGraphLayer(PatternLayer):
             s.pop("emb", None)
 
         return picked
+
+    async def _who_people(self) -> None:
+        """Refresh the cached Person rows / index / compiled regex if stale.
+
+        One Cypher query per TTL, run off the event loop thread. On failure the
+        cache timestamp advances so the retry backs off (_WHO_FAIL_BACKOFF_S);
+        stale data is served if we have any, otherwise the lane is empty.
+        Never raises.
+        """
+        now = time.monotonic()
+        if getattr(self, "_who_cache_until", 0.0) > now:
+            return
+        try:
+            driver = self._get_driver()
+
+            def _exec():
+                recs, _, _ = driver.execute_query(
+                    _WHO_ENTITIES_QUERY, gid=self._group_id, types=list(_WHO_ENTITY_TYPES)
+                )
+                return [dict(r) for r in recs]
+
+            rows = await asyncio.to_thread(_exec)
+            index = build_who_index(rows)
+            self._who_rows, self._who_index = rows, index
+            self._who_pattern = compile_who_pattern(index)
+            self._who_cache_until = now + _WHO_CACHE_TTL_S
+        except Exception as exc:
+            logger.warning("who lane: Person query failed (backing off %ds): %s",
+                           int(_WHO_FAIL_BACKOFF_S), exc)
+            self._who_cache_until = now + _WHO_FAIL_BACKOFF_S
+            if not hasattr(self, "_who_index"):
+                self._who_rows, self._who_index, self._who_pattern = [], {}, None
+
+    async def who_for_ambient(
+        self,
+        prompt: str,
+        shown: dict,
+        turn_idx: int,
+        *,
+        exclude_names: list[str] | tuple[str, ...] = (),
+        channel: str = "",
+        suppress: bool = False,
+    ) -> str:
+        """Ambient `[who]` lane (issue #407): the `**[who]**` block for people
+        named in `prompt`, or "" when there is nothing to say.
+
+        Default-deny gates, checked before any Neo4j work: `channel` must
+        match the PPS_WHO_CHANNELS allowlist (see `who_channel_allowed`), and
+        `suppress` (the caller's "a never-met speaker is present this turn")
+        must be False.
+
+        Third parties only: `exclude_names` (the store's owner, current
+        speakers) plus the human author are never described. Cooldown reuses
+        the caller's `shown` map under the key `who:<entity uuid>`; a person
+        shown within the last `_WHO_COOLDOWN_CALLS` calls is skipped. Entries
+        are recorded only for lines actually emitted.
+
+        No embedding or LLM calls. Never raises: Neo4j trouble logs a
+        warning and yields "".
+        """
+        try:
+            if not who_enabled() or suppress or not who_channel_allowed(channel):
+                return ""
+            if not prompt or not prompt.strip():
+                return ""
+            _gate = (channel or "").strip().lower()
+            await self._who_people()
+            index = getattr(self, "_who_index", {})
+            excl = {self._group_id, _RECALL_HUMAN_AUTHOR, *exclude_names, *who_exclusions()}
+            # Take every mention (not just the first cap) so a cooled-down
+            # person doesn't consume a slot a fresh one could use.
+            mentions = find_who_mentions(
+                prompt, index, excl, cap=10, pattern=getattr(self, "_who_pattern", None)
+            )
+            lines: list[str] = []
+            keys: list[str] = []
+            for row in mentions:
+                if len(lines) >= _WHO_CAP:
+                    break
+                key = f"who:{_gate}:{row.get('uuid') or row.get('name')}"
+                last = shown.get(key)
+                if last is not None and turn_idx - last < _WHO_COOLDOWN_CALLS:
+                    continue
+                line = render_who_line(row)
+                if not line:
+                    continue
+                lines.append(line)
+                keys.append(key)
+            # Hard budget (~700 chars): drop trailing lines until it fits. The
+            # first line alone is at most ~390 chars. Dropped people are not
+            # marked as shown, so they get their turn later.
+            while len(lines) > 1 and len(render_who_block(lines)) > _WHO_BLOCK_MAX:
+                lines.pop()
+                keys.pop()
+            for key in keys:
+                shown[key] = turn_idx
+            return render_who_block(lines)
+        except Exception as exc:
+            logger.warning("who_for_ambient: failed (non-fatal): %s", exc)
+            return ""
 
     async def health(self) -> LayerHealth:
         """

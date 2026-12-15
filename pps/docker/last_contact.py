@@ -239,6 +239,8 @@ def format_first_meeting_lines(
     channel_hint: str = "",
     now: datetime | None = None,
     cap: int = FIRST_MEETING_CAP,
+    *,
+    strict: bool = False,
 ) -> list[str]:
     """'[first-meeting] Henry — first spoke 3m ago (haven:commons) · greet from your body first'
 
@@ -247,7 +249,9 @@ def format_first_meeting_lines(
     landed -- the race that makes a pure DB scan miss the very first hello) OR
     their earliest row is under 24h old.  Without `speakers`: scan authors seen
     in the last 24h.  Names + channel only; never any cross-reference.
-    Returns [] on any error.
+    Returns [] on any error, unless `strict=True`, which re-raises so a caller
+    that must tell "none" from "could not tell" (the [who] lane fails closed on
+    the latter) can.
     """
     try:
         now = now or datetime.now(timezone.utc)
@@ -289,4 +293,6 @@ def format_first_meeting_lines(
         finally:
             conn.close()
     except Exception:
+        if strict:
+            raise
         return []

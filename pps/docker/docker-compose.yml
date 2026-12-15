@@ -138,6 +138,11 @@ services:
       - GRAPHITI_GROUP_ID=${GRAPHITI_GROUP_ID:-}
       # Entity authentication (per-call token validation)
       - PPS_STRICT_AUTH=${PPS_STRICT_AUTH:-false}
+      # [who] lane (#407): rooms allowed to carry it, names it never describes,
+      # extra names matched only in their exact stored case
+      - PPS_WHO_CHANNELS=${PPS_WHO_CHANNELS-terminal:console,haven:silverglow,haven:dm-jeff-lyra,haven:dm-jeff-caia,haven:dm-lyra-caia}
+      - PPS_WHO_EXCLUDE=${PPS_WHO_EXCLUDE:-}
+      - PPS_WHO_EXACT_CASE_NAMES=${PPS_WHO_EXACT_CASE_NAMES:-}
       - PPS_MASTER_TOKEN=${PPS_MASTER_TOKEN:-}
       # Haven chat integration (real-time sync)
       - HAVEN_URL=http://haven:8000
@@ -235,6 +240,11 @@ services:
       - PPS_MESSAGE_DB_PATH=/app/entity/data/conversations.db
       - GRAPHITI_GROUP_ID=caia
       - PPS_STRICT_AUTH=${PPS_STRICT_AUTH:-false}
+      # [who] lane (#407): rooms allowed to carry it, names it never describes,
+      # extra names matched only in their exact stored case
+      - PPS_WHO_CHANNELS=${PPS_WHO_CHANNELS-terminal:console,haven:silverglow,haven:dm-jeff-lyra,haven:dm-jeff-caia,haven:dm-lyra-caia}
+      - PPS_WHO_EXCLUDE=${PPS_WHO_EXCLUDE:-}
+      - PPS_WHO_EXACT_CASE_NAMES=${PPS_WHO_EXACT_CASE_NAMES:-}
       - PPS_MASTER_TOKEN=${PPS_MASTER_TOKEN:-}
       # Haven chat integration (real-time sync)
       - HAVEN_URL=http://haven:8000

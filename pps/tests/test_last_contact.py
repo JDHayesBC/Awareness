@@ -303,3 +303,22 @@ def test_layer_creates_author_index(tmp_path):
     plan = " ".join(str(r) for r in c.execute(
         "EXPLAIN QUERY PLAN SELECT MIN(created_at) FROM messages WHERE author_name = 'x'"))
     assert "idx_messages_author_name_time" in plan
+
+
+def test_first_meeting_strict_raises_but_default_swallows(tmp_path):
+    """#407: the [who] lane must tell "none" from "could not tell"."""
+    missing = tmp_path / "missing.db"
+    assert lc.format_first_meeting_lines(missing, "lyra", speakers=["Henry"], now=NOW) == []
+    with pytest.raises(Exception):
+        lc.format_first_meeting_lines(missing, "lyra", speakers=["Henry"], now=NOW, strict=True)
+
+
+def test_server_wires_strict_first_meeting_and_fails_closed():
+    """server_http.py can't be imported under test; assert the wiring in source."""
+    src = (Path(__file__).resolve().parents[1] / "docker" / "server_http.py").read_text()
+    assert "strict=True" in src
+    assert "_first_meeting_now = True  # can't tell" in src
+    assert "suppress=_first_meeting_now" in src
+    assert "who_gate_key(request.channel, request.room)" in src
+    # [who] must not depend on recall succeeding
+    assert src.index("who_ctx = (rich_layer, recall_state)") < src.index("recall_picked = await rich_layer.recall_for_ambient")

@@ -953,6 +953,13 @@ def query_pps_ambient_recall(context: str, session_id: str) -> str:
             "context": context,
             "token": ENTITY_TOKEN,
             "channel": channel,
+            # [who] gate (#407): "console" only for a session start-entity.sh
+            # launched (it exports TERMINAL_WAKE as 1 or 0) with no invoker
+            # channel. Any other session that falls back to "terminal" sends
+            # no room and is denied the [who] block.
+            "room": "console" if (
+                channel == "terminal" and "TERMINAL_WAKE" in os.environ
+            ) else "",
             "consumer_key": session_id,
             "user_timezone": user_tz
         }).encode("utf-8")

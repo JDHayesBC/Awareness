@@ -45,6 +45,7 @@ class AmbientRecallRequest(BaseModel):
     limit_per_layer: int = 5
     token: str = ""
     channel: str = ""  # Requesting channel (e.g., "haven", "terminal") — excluded from cross-channel results
+    room: str = ""  # Haven room name (slug, as haven/bridge.py stores it: haven:<room>). Only used by the [who] channel gate (#407); empty = unknown room = denied.
     consumer_key: str = ""  # Cursor identity (e.g., "terminal:abc12345"). Decoupled from `channel` so multiple processes claiming the same channel keep independent cursors. Falls back to `channel` if empty (issue #176).
     user_timezone: str = ""  # User's local timezone abbreviation (e.g., "PDT") — passed from hook
     full: bool = False  # Issue #313: opt-out of query-mode truncation/capping for callers that genuinely want the raw, uncapped payload.
@@ -433,6 +434,16 @@ except ImportError:
     def render_recall_block(picked):  # noqa: D401 - fallback when custom_graph unavailable
         """Fallback used when layers.custom_graph couldn't be imported."""
         return ""
+
+
+
+# [who] lane helper (#407) in its own try: an older baked custom_graph.py without
+# it must not flip USE_CUSTOM_GRAPH off. Fallback = bare channel, which the gate denies.
+try:
+    from layers.custom_graph import who_gate_key
+except ImportError:
+    def who_gate_key(channel, room=""):  # noqa: D401
+        return channel
 
 # Import ChromaDB-enabled version if available
 try:
@@ -1703,18 +1714,33 @@ async def ambient_recall(request: AmbientRecallRequest):
     # "window_rows" the README's production note calls for — the composer
     # already fetched it above.
     recall_picked: list[dict] = []
+    who_ctx = None  # (layer, recall_state) when the [who] lane may run this turn
     # Harness text (task notifications, cross-session messages, tick prompts)
     # is not a Jeff prompt: recalling against it pulls edges about task-ids
     # and exit codes (seen in the 2026-09-12 live replay). Stay silent.
     _prompt_head = (request.context or "").lstrip().lower()
     _is_harness_prompt = _prompt_head.startswith(_HARNESS_PROMPT_PREFIXES)
     if not is_startup and not _is_harness_prompt:
+        rich_layer = None
+        recall_state = None
         try:
             rich_layer = layers.get(LayerType.RICH_TEXTURE)
-            if rich_layer is not None and hasattr(rich_layer, "recall_for_ambient"):
+            if rich_layer is not None and (
+                hasattr(rich_layer, "recall_for_ambient") or hasattr(rich_layer, "who_for_ambient")
+            ):
                 recall_gid = getattr(rich_layer, "_group_id", ENTITY_NAME)
                 recall_state = _RECALL_STATE.setdefault(recall_gid, {"shown": {}, "turn": 0})
                 recall_state["turn"] += 1
+                # [who] lane (#407) runs later, at emission time (it must know
+                # whether [first-meeting] fired), and is independent of recall:
+                # it needs no embeddings, so a failed recall must not silence it.
+                if hasattr(rich_layer, "who_for_ambient"):
+                    who_ctx = (rich_layer, recall_state)
+        except Exception as e:
+            print(f"[PPS] recall state setup failed (non-fatal): {e}", file=sys.stderr)
+            rich_layer, recall_state, who_ctx = None, None, None
+        try:
+            if rich_layer is not None and recall_state is not None and hasattr(rich_layer, "recall_for_ambient"):
                 window_rows_for_recall = (
                     unsummarized_turns
                     if unsummarized_turns and not any("error" in t for t in unsummarized_turns)
@@ -1981,6 +2007,7 @@ async def ambient_recall(request: AmbientRecallRequest):
         except Exception:
             pass  # scene file is optional; never break ambient_recall on its absence
 
+    _first_meeting_now = False
     # [last-contact] / [first-meeting] (#383) — computed from THIS entity's own
     # conversations.db / inventory.db only. Never raises: each helper returns
     # None / [] on any error and the try/except is a second belt.
@@ -1989,12 +2016,17 @@ async def ambient_recall(request: AmbientRecallRequest):
         _lc = format_last_contact_line(data_path, inventory_db_path)
         if _lc:
             formatted_lines.append(re.sub(r"^(\[[^\]]+\])", r"**\1**", _lc))
-        for _fm in format_first_meeting_lines(
-            data_path, ENTITY_NAME, speakers=request.speakers, channel_hint=request.channel
-        ):
+        # strict=True: an error must reach the except below (fail closed for
+        # [who]) instead of reading as "nobody new".
+        _fm_lines = format_first_meeting_lines(
+            data_path, ENTITY_NAME, speakers=request.speakers, channel_hint=request.channel,
+            strict=True,
+        )
+        for _fm in _fm_lines:
             formatted_lines.append(re.sub(r"^(\[[^\]]+\])", r"**\1**", _fm))
+        _first_meeting_now = bool(_fm_lines)
     except Exception:
-        pass  # optional sense; never break ambient_recall
+        _first_meeting_now = True  # can't tell who is new: fail closed for [who]
 
     # Unread counts — surface counts even when zero so the model knows the pipeline is live.
     # Inline content blocks for haven/other_channels appear lower (load-bearing per design).
@@ -2021,6 +2053,29 @@ async def ambient_recall(request: AmbientRecallRequest):
     # actual surfaced facts (blended-embedding query, absolute-cosine gate,
     # in-window/echo drops, greedy diversity — see recall_for_ambient above).
     # Empty when nothing clears the bar — silence is a valid answer, not a bug.
+    # [who] (#407) sits immediately above [recall]; <= ~700 chars (2 x ~280 + framing).
+    # Gates (default-deny): channel allowlist PPS_WHO_CHANNELS, and no
+    # never-met speaker this turn (a stranger must not be handed family facts).
+    # Gate key = "<channel>:<room>" when the request names a room (Haven bot
+    # sends room=<slug>), else the bare channel; bare "haven" stays denied.
+    who_block = ""
+    if who_ctx is not None:
+        try:
+            who_layer, who_state = who_ctx
+            if hasattr(who_layer, "who_for_ambient"):
+                who_block = await who_layer.who_for_ambient(
+                    request.context,
+                    who_state["shown"],
+                    who_state["turn"],
+                    exclude_names=[ENTITY_NAME, *(request.speakers or [])],
+                    channel=who_gate_key(request.channel, request.room),
+                    suppress=_first_meeting_now,
+                )
+        except Exception as e:
+            print(f"[PPS] who_for_ambient failed (non-fatal): {e}", file=sys.stderr)
+            who_block = ""
+    if who_block:
+        formatted_lines.append(who_block)
     if recall_block:
         formatted_lines.append(recall_block)
 

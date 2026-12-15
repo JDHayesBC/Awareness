@@ -1343,7 +1343,9 @@ async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         if channel:
             entity = Path(os.environ.get("ENTITY_PATH", "")).name or "entity"
             arguments = dict(arguments)
-            arguments.setdefault("channel", channel)
+            # Overwrite, not setdefault: a brain session's model must not be
+            # able to relabel itself (e.g. as "terminal") through the tool call.
+            arguments["channel"] = channel
             arguments.setdefault("consumer_key", f"{channel}-{entity}")
     # pps_regenerate_token uses a different endpoint path pattern
     return _forward(name, arguments)
