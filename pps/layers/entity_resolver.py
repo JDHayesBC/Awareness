@@ -145,7 +145,9 @@ KNOWN_ALIASES = {
     "rl-sadist mentor": "Crusher",
     "rl sadist mentor": "Crusher",
 
-    "maribel": "Maribel",
+    # Steve's daughter is Mirabel; "Maribel" was a misspelling (fixed 2026-12-14)
+    "maribel": "Mirabel",
+    "mirabel": "Mirabel",
 
     "ori": "Ori",
     "oriclaw": "Ori",
