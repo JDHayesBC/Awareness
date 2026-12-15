@@ -37,7 +37,7 @@ from typing import Optional
 import numpy as np
 
 from . import LayerHealth, LayerType, PatternLayer, SearchResult, author_guard
-from .entity_extractor import EntityExtractor, ExtractionResult
+from .entity_extractor import EntityExtractor, ExtractionResult, _JUNK_EXACT_NAMES
 from .entity_resolver import EntityResolver, KNOWN_ALIASES
 from .graph_embedder import GraphEmbedder
 from .timefmt import age_text, parse_utc, when_text
@@ -418,6 +418,10 @@ _WHO_MAX_CHARS = 280         # description opening, ~whole sentences
 _WHO_COOLDOWN_CALLS = 15     # don't repeat a person within this many ambient calls
 _WHO_MIN_NAME_LEN = 3
 _WHO_BLANK_MIN_DEGREE = 20   # blank-description line only for nodes with at least this many edges
+# ...and a curated importance at or above this. Uncurated (null) counts as below:
+# live on 2026-12-14 the blank line fired on the ordinary words "Her" and "Test",
+# both old low-importance leftovers filed as people.
+_WHO_BLANK_MIN_IMPORTANCE = 0.5
 _WHO_CACHE_TTL_S = 300.0     # name-list cache lifetime (a few minutes)
 _WHO_FAIL_BACKOFF_S = 60.0   # after a failed refresh, don't retry for this long
 
@@ -428,6 +432,7 @@ RETURN e.uuid AS uuid, e.name AS name, e.entity_type AS entity_type,
        e.summary AS summary,
        toString(e.summary_updated_at) AS summary_updated_at,
        toString(e.curated_at) AS curated_at,
+       e.importance AS importance,
        COUNT { (e)-[:RELATES_TO]-() } AS degree
 """
 
@@ -595,6 +600,10 @@ def build_who_index(people: list[dict]) -> dict[str, dict]:
                 continue
             if len(name) < _WHO_MIN_NAME_LEN:
                 continue
+            # Pronouns and placeholders the extractor once filed as people
+            # (#339 stops new ones; old graphs still hold some). Never a person.
+            if name.lower() in _JUNK_EXACT_NAMES:
+                continue
             m = _DECORATION_RE.match(name)
             keys = [(name.lower(), True)]
             if m and len(m.group(1)) >= _WHO_MIN_NAME_LEN:
@@ -706,7 +715,8 @@ def _who_date(row: dict) -> str:
 
 def render_who_line(row: dict) -> str:
     """One `[who]` line for a Person row. A blank description gets a pointer
-    only when the node's `degree` >= _WHO_BLANK_MIN_DEGREE; otherwise "" (no line)."""
+    only when the node's `degree` >= _WHO_BLANK_MIN_DEGREE and its `importance`
+    >= _WHO_BLANK_MIN_IMPORTANCE; otherwise "" (no line)."""
     name = _norm_ws(row.get("name"))
     if len(name) > _WHO_NAME_MAX:
         name = name[: _WHO_NAME_MAX - 1].rstrip() + "…"
@@ -716,8 +726,12 @@ def render_who_line(row: dict) -> str:
             degree = int(row.get("degree") or 0)
         except (TypeError, ValueError):
             degree = 0
-        if degree < _WHO_BLANK_MIN_DEGREE:
-            return ""  # blank AND barely connected: junk node, say nothing
+        try:
+            importance = float(row.get("importance"))
+        except (TypeError, ValueError):
+            importance = 0.0
+        if degree < _WHO_BLANK_MIN_DEGREE or importance < _WHO_BLANK_MIN_IMPORTANCE:
+            return ""  # blank and barely connected or never judged to matter: say nothing
         hint = name.replace('"', "")
         return (
             f'· {name}: known person, no description on file. '

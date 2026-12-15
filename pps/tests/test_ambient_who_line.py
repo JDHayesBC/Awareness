@@ -25,7 +25,7 @@ from pps.layers.custom_graph import (
 def P(name, summary="Some description.", uuid=None, **extra):
     return {"uuid": uuid or f"u-{name}", "name": name, "entity_type": "Person",
             "summary": summary, "summary_updated_at": None, "curated_at": None,
-            "degree": 50, **extra}
+            "degree": 50, "importance": 0.7, **extra}
 
 
 def mentions(prompt, people, exclude=(), cap=2):
@@ -376,6 +376,15 @@ class TestDegreeGate:
         assert render_who_line(P("Grace", "", degree=19)) == ""
         assert render_who_line(P("Grace", "", degree=0)) == ""
         assert render_who_line(P("Grace", "", degree=None)) == ""
+        # importance floor: uncurated (None) and low scores say nothing
+        assert "no description" in render_who_line(P("Grace", "", degree=50, importance=0.5))
+        for imp in (0.49, 0.1, None, "x"):
+            assert render_who_line(P("Grace", "", degree=50, importance=imp)) == "", imp
+        assert render_who_line(P("Grace", "Has text.", importance=None)).startswith("· Grace: Has text.")
+
+    def test_pronouns_and_placeholders_are_never_people(self):
+        people = [P("Her", ""), P("Him"), P("Hers"), P("Them"), P("User"), P("Jordan")]
+        assert mentions("Her first live test line, then Him, Hers, Them, User and Jordan", people, cap=9) == ["Jordan"]
 
     def test_text_always_eligible(self):
         assert render_who_line(P("Grace", "Has text.", degree=0)).startswith("· Grace: Has text.")
