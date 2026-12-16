@@ -9,8 +9,11 @@
 #   scripts/start-entity-tmux.sh lyra --say "text"    # after it settles, type one opening line
 #
 # Everything after the entity name that this script does not recognise is passed through to
-# start-entity.sh (and so to claude). --resume is turned into --continue, because --resume
-# opens a picker that needs a second keypress.
+# start-entity.sh (and so to claude). --resume and --continue both mean "my last TERMINAL
+# session": the id is looked up by last_terminal_session.py, because Haven and Second Life
+# save sessions in the same folder and a plain --continue could pick one of those.
+# `--resume <session-id>` resumes that one. If a session is already running in tmux, all of
+# these just attach to it.
 #
 # The keypress is consent given in advance by the person who runs this: the prompt asks
 # whether the terminal-wake channel is a local development server, and it is. If the prompt
@@ -33,18 +36,38 @@ PROMPT_TEXT="${DEV_CHANNEL_PROMPT_TEXT:-I am using this for local development}"
 LAUNCH="${START_ENTITY_CMD:-$PROJECT_ROOT/scripts/start-entity.sh}"   # override only for testing
 WAIT_SECS="${DEV_CHANNEL_WAIT:-90}"
 
-DETACHED=0; SAY=""; PASS=()
+DETACHED=0; SAY=""; PASS=(); RESUMING=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --detached) DETACHED=1 ;;
         --say) shift; SAY="${1:-}" ;;
-        --resume|-r)
-            echo "note: --resume opens a picker that needs a keypress; using --continue (most recent session) instead."
-            PASS+=("--continue") ;;
+        --resume|-r|--continue|-c)
+            id=""
+            if [ "$1" != "--continue" ] && [ "$1" != "-c" ] && [[ "${2:-}" =~ ^[0-9a-f-]{36}$ ]]; then
+                id="$2"; shift
+            else
+                id="$(python3 "$PROJECT_ROOT/scripts/last_terminal_session.py" "$ENTITY")"
+            fi
+            if [ -n "$id" ]; then echo "resuming terminal session $id"; PASS+=("--resume" "$id"); RESUMING=1
+            else echo "no saved terminal session found for $ENTITY; starting fresh"; fi ;;
         *) PASS+=("$1") ;;
     esac
     shift
 done
+
+# An old or large session may be met with "Resume from summary / Resume full session as-is".
+# The two thresholds below should keep that from appearing; if it does, choose the full one.
+choose_full_session() {
+    [ "$RESUMING" = 1 ] || return 0
+    for _ in 1 2 3 4; do
+        pane="$(tmux capture-pane -p -t "$ENTITY" 2>/dev/null)"
+        grep -qF "Resume full session" <<<"$pane" || return 0
+        if grep -qE '❯.*Resume full session' <<<"$pane"; then
+            tmux send-keys -t "$ENTITY" Enter; echo "chose: resume full session"; sleep 2; return 0
+        fi
+        tmux send-keys -t "$ENTITY" Down; sleep 1
+    done
+}
 
 attach() {
     [ "$DETACHED" = 1 ] && return 0
@@ -58,6 +81,7 @@ if tmux has-session -t "$ENTITY" 2>/dev/null; then
 fi
 
 cmd=$(printf '%q ' "$LAUNCH" "$ENTITY" "${PASS[@]}")
+[ "$RESUMING" = 1 ] && cmd="CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=1000000 CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=100000000 $cmd"
 OUT="${TMPDIR:-/tmp}/start-entity-tmux.$ENTITY.log"; : > "$OUT"
 tmux new-session -d -s "$ENTITY" -x 200 -y 50 -c "$PROJECT_ROOT" "$cmd" || { echo "could not start tmux session"; exit 1; }
 tmux pipe-pane -t "$ENTITY" "cat >> $(printf '%q' "$OUT")"   # so a session that dies at once can say why
@@ -85,9 +109,11 @@ if [ -n "$SAY" ] && [ "$accepted" = 1 ]; then
         [ "$same" -ge 5 ] && break
         sleep 1
     done
+    choose_full_session
     tmux send-keys -t "$ENTITY" -l "$SAY"
     sleep 1
     tmux send-keys -t "$ENTITY" Enter
     echo "opening line sent"
+    sleep 3; choose_full_session
 fi
 attach
