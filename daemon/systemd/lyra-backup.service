@@ -5,7 +5,10 @@ After=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/mnt/c/Users/Jeff/Claude_Projects/Awareness
-ExecStart=/mnt/c/Users/Jeff/Claude_Projects/Awareness/pps/venv/bin/python3 scripts/backup_pps.py --no-stop
+# 2026-12-11: wait for Docker (and a settling stack) before running, so the missed-run
+# catch-up after a reboot cannot fire against a Docker that is not ready. See scripts/wait_for_stack.sh.
+ExecStartPre=/mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/wait_for_stack.sh
+ExecStart=/mnt/c/Users/Jeff/Claude_Projects/Awareness/pps/venv/bin/python3 scripts/backup_pps.py
 StandardOutput=append:/tmp/lyra_backup.log
 StandardError=append:/tmp/lyra_backup.log
 
