@@ -109,6 +109,7 @@ async def fetch_boot_context(
 
     # 3. PPS ambient_recall(startup) — full cross-channel reconstruction
     if pps_http_url:
+        started = time.monotonic()
         try:
             resp = await _post_when_up(
                 f"{pps_http_url}/tools/ambient_recall",
@@ -125,6 +126,11 @@ async def fetch_boot_context(
                 ctx = data.get("formatted_context", "")
                 if ctx:
                     sections.append(f"## PPS ambient_recall (startup)\n\n{ctx}")
+                    print(
+                        f"[{entity_name}] Boot ctx: startup memory loaded "
+                        f"({len(ctx)} chars, {time.monotonic() - started:.1f}s)",
+                        file=sys.stderr,
+                    )
                 else:
                     print(f"[{entity_name}] Boot ctx: ambient_recall returned empty", file=sys.stderr)
             else:

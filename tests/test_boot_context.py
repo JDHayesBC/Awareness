@@ -152,6 +152,17 @@ def test_waits_for_pps_that_is_still_starting(entity_dir, monkeypatch):
     assert len(calls) == 4
 
 
+def test_log_tells_a_good_load_from_a_failed_one(entity_dir, monkeypatch, capsys):
+    monkeypatch.setattr(bc.httpx, "AsyncClient",
+                        make_client(FakeResp(200, {"formatted_context": "CTX"})))
+    fetch(entity_dir)
+    assert "startup memory loaded (3 chars" in capsys.readouterr().err
+    monkeypatch.setattr(bc.httpx, "AsyncClient", make_client(exc=RuntimeError("down")))
+    fetch(entity_dir)
+    err = capsys.readouterr().err
+    assert "ambient_recall failed" in err and "loaded" not in err
+
+
 def test_gives_up_after_the_wait(entity_dir, monkeypatch):
     monkeypatch.setattr(bc, "PPS_RETRY_S", 0.01)
     monkeypatch.setattr(bc, "PPS_WAIT_S", 0.05)
