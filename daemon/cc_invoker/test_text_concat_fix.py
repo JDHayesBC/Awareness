@@ -341,6 +341,57 @@ async def test_348_reading_speech_code_is_not_speech():
     print("  PASSED")
 
 
+async def test_348_writing_a_file_that_mentions_speech_is_not_speech():
+    """A file written through a heredoc may name haven_say.py; nobody was spoken to (2026-12-16)."""
+    print("TEST #348: writing a file that mentions haven_say is not speaking")
+    for command in (
+        # The shape that muted a real reply: a script whose body calls haven_say, then a dry run.
+        "cd /repo; cat > scripts/notice.py <<'EOF'\n"
+        "subprocess.run([sys.executable, 'scripts/haven_say.py', '--room', 'x', text])\n"
+        "EOF\npython3 scripts/notice.py battery",
+        # Usage text at the start of a line inside the file body.
+        "cat > notes.md <<EOF\npython3 scripts/haven_say.py --room x 'hi'\nbus.say('hi')\nEOF",
+        "tee -a notes.md <<-'EOF' >/dev/null\n\tpython3 scripts/haven_say.py --room x 'hi'\n\tEOF",
+        # An edit made by a script that only names the file.
+        "python3 - <<'EOF'\ns = s.replace('haven_say.py', 'x').replace('--room', 'y')\nEOF",
+        "cd /repo && grep -n 'haven_say.py --room' CLAUDE.md",
+    ):
+        messages = [
+            _msg(ToolUseBlock(id="tu_1", name="Bash", input={"command": command})),
+            _msg(TextBlock("My half is started.")),
+            make_result_message(num_turns=2),
+        ]
+        response = await make_invoker_with_messages(messages).query("how is it going?")
+        assert response == "My half is started.", f"{command!r} muted the answer: {response!r}"
+    print("  PASSED")
+
+
+async def test_348_real_speech_shapes_still_count():
+    """The ways haven_say is really run must all still count as speech."""
+    print("TEST #348: real invocations still count as speech")
+    for command in (
+        "cd /repo && python3 scripts/haven_say.py --entity lyra --room silverglow 'hi'",
+        "cd /repo; pps/venv/bin/python3 scripts/haven_say.py --room x 'hi'",
+        "ENTITY_NAME=lyra python3 /repo/scripts/haven_say.py --room x 'hi'",
+        "timeout 20 python3 scripts/haven_say.py --room x 'hi'",
+        "for r in a b; do python3 scripts/haven_say.py --room $r 'hi'; done",
+        'python3 scripts/haven_say.py --entity lyra --room x "$(cat <<\'EOF\'\nhello\nEOF\n)"',
+        'python3 scripts/haven_say.py --entity lyra "$(cat <<\'EOF\'\nhello\nEOF\n)" --room x',
+        "cat > /tmp/m.txt <<'EOF'\nhello\nEOF\npython3 scripts/haven_say.py --room x \"$(cat /tmp/m.txt)\"",
+        "python3 - <<'EOF'\nbus.say('hi')\nEOF",
+        "case \"$v\" in *\"ok\"*) python3 scripts/haven_say.py --room x 'hi';; esac",
+        "python3 - <<'EOF'\nsubprocess.run(['python3','scripts/haven_say.py','--room','x',t])\nEOF",
+    ):
+        messages = [
+            _msg(ToolUseBlock(id="tu_1", name="Bash", input={"command": command})),
+            _msg(TextBlock("Sent.")),
+            make_result_message(num_turns=2),
+        ]
+        response = await make_invoker_with_messages(messages).query("tick")
+        assert response == "", f"{command!r} was not seen as speech: {response!r}"
+    print("  PASSED")
+
+
 async def test_348_tool_free_turn_unchanged():
     """A tool-free turn in the split shape comes through exactly as before."""
     print("TEST #348: tool-free split-shape turn unchanged")
@@ -371,6 +422,8 @@ async def run_all_tests():
         test_348_spoke_via_tool_then_status_is_silent,
         test_348_lookup_then_answer_not_gagged,
         test_348_reading_speech_code_is_not_speech,
+        test_348_writing_a_file_that_mentions_speech_is_not_speech,
+        test_348_real_speech_shapes_still_count,
         test_348_tool_free_turn_unchanged,
     ]
 

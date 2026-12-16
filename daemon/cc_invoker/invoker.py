@@ -20,6 +20,7 @@ Related: Issue #103 (MCP stdio servers in subprocess contexts)
 import asyncio
 import logging
 import os
+import re
 import signal
 import sys
 from datetime import datetime
@@ -128,6 +129,31 @@ SPEAKING_TOOL_NAMES = ("haven_test_reply",)
 SPEAKING_BASH_MARKERS = (".say(", ".im(")
 _READER_COMMANDS = ("cat ", "grep ", "rg ", "sed ", "head ", "tail ", "less ", "wc ", "git ")
 
+# A heredoc that writes a FILE: `cat > f <<'EOF' ... EOF`, `tee f <<EOF ... EOF`. Its body is
+# text being saved, so nothing in it is an invocation. (2026-12-16: writing a script whose body
+# called haven_say.py muted the reply that followed.) A heredoc fed to an interpreter or to
+# haven_say itself is left alone, because that one can speak.
+_FILE_HEREDOC = re.compile(
+    r"^(?P<head>[^\n]*\b(?:cat|tee)\b(?=[^\n]*(?:>|\btee\b))[^\n]*<<-?\s*(?P<q>['\"]?)(?P<tag>\w+)(?P=q)[^\n]*)\n"
+    r".*?^\t*(?P=tag)[ \t]*$",
+    re.MULTILINE | re.DOTALL,
+)
+# haven_say.py in command position: at the start of a command, optionally behind env
+# assignments, `timeout N` and a python interpreter. Naming the file anywhere else is not a run.
+_HAVEN_SAY_RUN = re.compile(
+    r"(?:^|[;&|()]|\b(?:do|then|else)\b)[ \t]*"
+    r"(?:\w+=\S*[ \t]+)*(?:timeout[ \t]+\S+[ \t]+)?"
+    r"(?:\S*python[\d.]*[ \t]+(?:-\w+[ \t]+)*)?"
+    r"[\w./~$\{}\"-]*haven_say\.py\b",
+    re.MULTILINE,
+)
+
+
+# The same run from inside an inline python script: subprocess.run(["python3", ".../haven_say.py", ...]).
+_HAVEN_SAY_SUBPROCESS = re.compile(
+    r"(?:python[\d.]*['\"]|sys\.executable)\s*,\s*[^,\n]*haven_say\.py['\"]"
+)
+
 
 def _is_speaking_tool(block) -> bool:
     """True if this ToolUseBlock is the entity speaking, not looking something up."""
@@ -138,10 +164,13 @@ def _is_speaking_tool(block) -> bool:
         return False
     tool_input = getattr(block, "input", None) or {}
     command = tool_input.get("command", "") if isinstance(tool_input, dict) else str(tool_input)
+    command = _FILE_HEREDOC.sub(lambda m: m.group("head"), command)
+    if "--room" in command and (
+        _HAVEN_SAY_RUN.search(command) or _HAVEN_SAY_SUBPROCESS.search(command)
+    ):
+        return True
     if command.lstrip().startswith(_READER_COMMANDS):
         return False  # reading/searching speech code is not speech
-    if "haven_say.py" in command and "--room" in command:
-        return True
     return any(m in command for m in SPEAKING_BASH_MARKERS)
 
 
