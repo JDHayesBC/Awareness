@@ -125,6 +125,52 @@ def test_no_pps_url_skips_call(entity_dir, monkeypatch):
     assert calls == [] and "I am Lyra." in out
 
 
+# ---- PPS not up yet (machine boot) ----
+
+def make_booting_client(failures, final, calls):
+    """Fails with each item in `failures` (exception or response) in turn, then `final`."""
+    queue = list(failures)
+
+    class Booting(make_client()):
+        async def post(self, url, json=None):
+            calls.append(url)
+            item = queue.pop(0) if queue else final
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+    return Booting
+
+
+def test_waits_for_pps_that_is_still_starting(entity_dir, monkeypatch):
+    monkeypatch.setattr(bc, "PPS_RETRY_S", 0.001)
+    calls = []
+    failures = [bc.httpx.ConnectError("refused"), bc.httpx.ReadError("reset"), FakeResp(503)]
+    monkeypatch.setattr(bc.httpx, "AsyncClient", make_booting_client(
+        failures, FakeResp(200, {"formatted_context": "LATE"}), calls))
+    assert "LATE" in fetch(entity_dir)
+    assert len(calls) == 4
+
+
+def test_gives_up_after_the_wait(entity_dir, monkeypatch):
+    monkeypatch.setattr(bc, "PPS_RETRY_S", 0.01)
+    monkeypatch.setattr(bc, "PPS_WAIT_S", 0.05)
+    calls = []
+    monkeypatch.setattr(bc.httpx, "AsyncClient", make_booting_client(
+        [], bc.httpx.ConnectError("refused"), calls))
+    out = fetch(entity_dir)
+    assert len(calls) > 1
+    assert "I am Lyra." in out and "ambient_recall" not in out
+
+
+def test_read_timeout_is_not_retried(entity_dir, monkeypatch):
+    calls = []
+    monkeypatch.setattr(bc.httpx, "AsyncClient", make_booting_client(
+        [], bc.httpx.ReadTimeout("slow"), calls))
+    assert "I am Lyra." in fetch(entity_dir)
+    assert len(calls) == 1
+
+
 # ---- EntityBrain warmup ----
 
 class RecInvoker:
