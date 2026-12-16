@@ -18,13 +18,13 @@ ROOT = Path(__file__).resolve().parent.parent
 # The family room on purpose: "commons" is the shared room, and guests read it.
 ROOM = "silverglow"
 PACK_UP = ("pack up: write your scene, crystallize if there is something to keep, "
-           "let the final summarize run, and finish what is in your hands.")
+           "and finish what is in your hands. No final summarize: it can run after the boot.")
 
 def build(kind, minutes, why):
     if kind == "battery":
         m = f"about {minutes} minutes of battery" if minutes else "an unknown amount of battery"
         return ("power", f"Power is down; we are on the UPS with {m}. Nothing shuts down yet; "
-                f"the sequence starts at the charge threshold. If power returns, an all-clear follows. "
+                f"the shutdown starts when the battery runs low. If power returns, an all-clear follows. "
                 f"Meanwhile, {PACK_UP}")
     if kind == "shutdown":
         n = f"in about {minutes} minutes" if minutes else "now"
