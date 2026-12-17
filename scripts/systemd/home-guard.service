@@ -1,0 +1,14 @@
+[Unit]
+Description=Home guard: read-only look at what changed in this house (one-shot, dry run, #436)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/c/Users/Jeff/Claude_Projects/Awareness
+Environment="PYTHONUNBUFFERED=1"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+ExecStart=/mnt/c/Users/Jeff/Claude_Projects/Awareness/pps/venv/bin/python3 /mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/home_guard.py
+TimeoutStartSec=240
+MemoryMax=256M
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=home-guard

@@ -1,0 +1,12 @@
+[Unit]
+Description=Fire home-guard.service every 10 minutes
+
+[Timer]
+# 8 minutes after boot: the stack is too loaded to answer before that (2026-12-17).
+OnBootSec=8min
+OnUnitActiveSec=10min
+AccuracySec=15s
+Unit=home-guard.service
+
+[Install]
+WantedBy=timers.target
