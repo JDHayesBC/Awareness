@@ -74,3 +74,13 @@ Paths are relative to the project root unless they start with `~`. Entity data i
 - **Starving-arc line on the per-turn surface:** `scripts/arc_scan.py` (through `format_arc_block()`),
   composed by `.claude/hooks/inject_context.py`.
 - location-sense, replay: `scripts/scene_replay.py` (read-only; replays the detector over an entity's own captured turns, prints hits and a count).
+
+## entity-scoping
+
+- **Graph partition, per request:** `_resolve_group_id()` in `pps/web/app.py` (#272). Order: the
+  `ENTITY_<NAME>_GROUP_ID` override, then the mounted entity's `GRAPHITI_GROUP_ID`, then the name itself.
+- **Where it falls short of the pattern:** an unknown name is not refused. It is used as the group id, so
+  the page comes back empty instead of failing loud. One endpoint in the same file takes no entity and
+  always uses the mounted one; the comment there says so.
+- **Registry:** `_build_entity_registry()` in the same file.
+- **Shared tools:** `--entity` in `scripts/render_image.py` defaults to `$ENTITY_NAME`, then `lyra` (#269).
