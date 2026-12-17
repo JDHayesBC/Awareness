@@ -27,6 +27,8 @@ def cache(tmp_path, monkeypatch):
     ("A Writer <awriter@substack.com>", "New post", True, None),
     ("Shop <info@shop.example>", "Sale", False, None),
     ("Shop <hello@shop.example>", "Sale", True, None),
+    ("Big Co <bigco-noreply@example.com>", "", False, None),
+    ("Shop <service@mail.shop.example>", "", False, None),
     ("bare@example.com", "", False, "someone"),
     ("=?utf-8?q?Zo=C3=AB?= <z@example.com>", "", False, "Zoë"),
 ])
@@ -58,6 +60,12 @@ def test_empty_inbox_is_silent_but_a_stale_or_broken_cache_is_not(cache):
     assert "unknown" in mp.format_mail_line("caia", NOW + 5 * 3600)
     cache.write_text("{broken")
     assert "unknown" in mp.format_mail_line("caia", NOW)
+
+
+def test_the_longest_waiting_letter_cannot_drop_off_unseen(cache):
+    assert "newer_than" not in mp.QUERY
+    cache.write_text(json.dumps({"refreshed_at": NOW, "capped": True, "people": {}, "automated": 200}))
+    assert "oldest" in mp.format_mail_line("caia", NOW)
 
 
 def test_insert_position():

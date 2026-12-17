@@ -24,13 +24,13 @@ from email.utils import parseaddr
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-QUERY = "in:inbox is:unread newer_than:60d"
-MAX_MESSAGES = 50
+QUERY = "in:inbox is:unread"  # no age limit: the longest-waiting letter is the one that matters most
+MAX_MESSAGES = 200
 MAX_NAMES = 4
 STALE_SECONDS = 2 * 3600
 API = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 AUTOMATED = re.compile(
-    r"^(no-?reply|do-?not-?reply|notifications?|info|news|newsletter|marketing|support|mailer-daemon|on)\b|\+",
+    r"no-?reply|^(do-?not-?reply|notifications?|info|news|newsletter|marketing|support|service|mailer-daemon|on)\b|\+",
     re.I,
 )
 
@@ -84,11 +84,13 @@ def format_mail_line(entity: str, now: float = None) -> str:
     except Exception:
         return "[mail] ⚠ cache unreadable, so unread mail is unknown: check mail-pointer timer"
     stale = f" ⚠ last checked {int(age // 3600)}h ago" if age > STALE_SECONDS else ""
+    # Gmail lists newest first, so a full page means the oldest letters were never looked at.
+    capped = " ⚠ too much unread to check the oldest" if data.get("capped") else ""
     if not people:
-        return f"[mail]{stale}, so unread mail is unknown" if stale else ""
+        return f"[mail]{capped}{stale}, so unread mail is unknown" if stale or capped else ""
     names = ", ".join(f"{n} ({int((now - ts) // 86400)}d)" for n, ts in people[:MAX_NAMES])
     more = f" +{len(people) - MAX_NAMES} more" if len(people) > MAX_NAMES else ""
-    return f"[mail] waiting in your inbox: {names}{more}{stale}"
+    return f"[mail] waiting in your inbox: {names}{more}{capped}{stale}"
 
 
 def insert_mail_line(context: str, line: str) -> str:
@@ -129,7 +131,7 @@ def refresh(entity: str) -> dict:
         h = {x["name"].lower(): x["value"] for x in m["payload"].get("headers", [])}
         messages.append({"from": h.get("from", ""), "subject": h.get("subject", ""),
                          "bulk": "list-unsubscribe" in h, "ts": int(m["internalDate"]) / 1000})
-    data = {"refreshed_at": time.time(), **summarize(messages)}
+    data = {"refreshed_at": time.time(), "capped": len(messages) >= MAX_MESSAGES, **summarize(messages)}
     path = cache_path(entity)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data), encoding="utf-8")
