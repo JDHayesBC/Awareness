@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the [mail] front-block cache for %i every 20 minutes
+
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=20min
+AccuracySec=60s
+
+[Install]
+WantedBy=timers.target

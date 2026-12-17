@@ -1,0 +1,17 @@
+[Unit]
+Description=Refresh the [mail] front-block cache for %i (senders and ages only, #418)
+Documentation=file:///mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/mail_pointer.py
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/c/Users/Jeff/Claude_Projects/Awareness
+Environment="PYTHONDONTWRITEBYTECODE=1"
+ExecStart=/usr/bin/python3 /mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/mail_pointer.py --entity %i --refresh
+TimeoutStartSec=180
+MemoryMax=128M
+SyslogIdentifier=mail-pointer-%i
+
+# Each entity turns on her own (it reads her own mailbox):
+#   cp scripts/systemd/mail-pointer@.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now mail-pointer@<entity>.timer

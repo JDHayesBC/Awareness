@@ -1617,6 +1617,15 @@ def main():
         else:
             context = f"**{wake_line}**\n" + context
 
+    # Inject [mail] (#418): first names of people waiting in this entity's own inbox, from the
+    # cache mail-pointer@<entity>.timer writes. No network here. Empty when nobody is waiting;
+    # a stale cache says so itself. An import or format failure is shown, not hidden.
+    try:
+        from mail_pointer import format_mail_line, insert_mail_line
+        context = insert_mail_line(context, format_mail_line(Path(_entity_path).name))
+    except Exception as _mail_exc:
+        context = f"**[mail] ⚠ pointer failed ({type(_mail_exc).__name__}), unread mail is unknown**\n" + context
+
     # Optional closing reminder (#407). Ships OFF (closing_line.MODE). Must never
     # stop the context from being printed; hook output is cut off above 10,000 chars.
     try:
