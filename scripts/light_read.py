@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import urllib.request
 
@@ -29,11 +28,10 @@ ENTITIES = ("caia", "lyra")
 
 
 def _ha_config() -> tuple[str, str]:
-    """Borrow the HA endpoint + token from light.py rather than duplicating them."""
-    src = open(os.path.join(REPO, "scripts", "light.py")).read()
-    url = re.search(r'HA_URL = "([^"]+)"', src).group(1)
-    token = re.search(r'HA_TOKEN = "([^"]+)"', src).group(1)
-    return url, token
+    """HA endpoint and token, from the shared loader."""
+    sys.path.insert(0, os.path.join(REPO, "scripts"))
+    from ha_token import HA_URL, HA_TOKEN
+    return HA_URL, HA_TOKEN
 
 
 def read(entity: str) -> dict:

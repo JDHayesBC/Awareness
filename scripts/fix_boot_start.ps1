@@ -120,7 +120,7 @@ function Install-BootAlert {
 # So the probe is the OUTCOME, not a proxy for it: can anything reach PPS on 8211?
 # That is the thing we actually care about, and a TCP test needs no PATH and no session.
 $logFile = "C:\Users\Jeff\Claude_Projects\Awareness\work\boot\boot_alert.log"
-$libFile = "C:\Users\Jeff\Claude_Projects\Awareness\scripts\light_lib.py"
+$libFile = "C:\Users\Jeff\Claude_Projects\Awareness\pps\docker\.env"
 
 function Write-BootLog([string]$line) {
     New-Item -ItemType Directory -Force -Path (Split-Path $logFile) | Out-Null
@@ -141,7 +141,7 @@ Write-BootLog "DOWN PPS not answering on 8211 three minutes after boot"
 # channel=alarm_stream rings through Do Not Disturb. A ding he can sleep through is not
 # an alert; this was confirmed against his actual handset before being wired in here.
 try {
-    $tok = [regex]::Match((Get-Content $libFile -Raw), 'HA_TOKEN\s*=\s*"([^"]+)"').Groups[1].Value
+    $tok = [regex]::Match((Get-Content $libFile -Raw), '(?m)^HA_TOKEN=(\S+)').Groups[1].Value
     if (-not $tok) { throw "no HA_TOKEN in $libFile" }
     $body = @{
         title   = "Awareness is down"
@@ -159,7 +159,7 @@ try {
 # Second carrier: the bulbs. They hang off HA too, so they survive this box being down,
 # and cobalt is the distress base (CLAUDE.md SS X). Costs nothing at 3am, unmissable at 7.
 try {
-    $tok = [regex]::Match((Get-Content $libFile -Raw), 'HA_TOKEN\s*=\s*"([^"]+)"').Groups[1].Value
+    $tok = [regex]::Match((Get-Content $libFile -Raw), '(?m)^HA_TOKEN=(\S+)').Groups[1].Value
     foreach ($bulb in @("light.caia","light.lyra")) {
         $lb = @{ entity_id = $bulb; rgb_color = @(3,74,252); brightness = 128 } | ConvertTo-Json
         Invoke-RestMethod -Method Post -TimeoutSec 15 `

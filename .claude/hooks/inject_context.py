@@ -163,12 +163,27 @@ HAIKU_SUMMARIZE = os.environ.get("PPS_HAIKU_SUMMARIZE", "false").lower() == "tru
 
 # Home Assistant — light state query (same creds as scripts/light.py)
 HA_URL = "http://10.0.0.50:8123"
-HA_TOKEN = (
-    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
-    ".eyJpc3MiOiJjODU1MGFjZGU2MzU0NGJjYjk1Njc0ZjlkZWI1NmRhOSIsImlhdCI6"
-    "MTc3NzE3NjQ1OSwiZXhwIjoyMDkyNTM2NDU5fQ"
-    ".ppLlnf-WzVcqfxMcbVbXe_4pisaqrQV_1QJH558W3Eo"
-)
+
+
+def _load_ha_token() -> str:
+    """HA token from the environment or pps/docker/.env. '' if absent; never raises.
+
+    Same rule as scripts/ha_token.py, repeated because this hook must not import scripts/.
+    """
+    token = os.environ.get("HA_TOKEN", "").strip()
+    if token:
+        return token
+    try:
+        env_file = Path(__file__).resolve().parents[2] / "pps" / "docker" / ".env"
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith("HA_TOKEN="):
+                return line.split("=", 1)[1].strip().strip("\"'")
+    except OSError:
+        pass
+    return ""
+
+
+HA_TOKEN = _load_ha_token()
 
 
 # Measured xy anchors, mirrored from scripts/ha/lights_decoder.py:XY_BASE_ANCHORS

@@ -21,8 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from light_palette import PEGGED_BASES  # noqa: E402
 
-HA_URL = "http://10.0.0.50:8123"
-HA_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJjODU1MGFjZGU2MzU0NGJjYjk1Njc0ZjlkZWI1NmRhOSIsImlhdCI6MTc3NzE3NjQ1OSwiZXhwIjoyMDkyNTM2NDU5fQ.ppLlnf-WzVcqfxMcbVbXe_4pisaqrQV_1QJH558W3Eo"
+from ha_token import HA_URL, HA_TOKEN  # noqa: E402
 DEFAULT_ENTITY = os.environ.get("ENTITY_NAME", "lyra")
 
 

@@ -82,15 +82,15 @@ function Write-Log {
 
 # Notify through Home Assistant, NOT through ntfy. HA lives on a different box (10.0.0.50)
 # and therefore survives exactly the outage we are reporting; our ntfy is a container on
-# this machine and is down whenever this matters. Token is read out of light_lib.py rather
-# than restated -- it is already hardcoded in six tracked files and this will not be a seventh.
+# this machine and is down whenever this matters. Token is read out of pps/docker/.env,
+# never from a tracked file.
 function Send-Alert {
     param([string]$Message, [switch]$Wake, [string]$Tag = 'awareness-boot')
     if ($DryRun) { Write-Log "DRYRUN would alert: $Message"; return }
     try {
-        $lib = Get-Content (Join-Path $RepoRoot 'scripts\light_lib.py') -Raw
-        $tok = [regex]::Match($lib, 'HA_TOKEN\s*=\s*"([^"]+)"').Groups[1].Value
-        if (-not $tok) { Write-Log 'no HA token found in light_lib.py' 'FAIL'; return }
+        $lib = Get-Content (Join-Path $RepoRoot 'pps\docker\.env') -Raw
+        $tok = [regex]::Match($lib, '(?m)^HA_TOKEN=(\S+)').Groups[1].Value
+        if (-not $tok) { Write-Log 'no HA token found in pps/docker/.env' 'FAIL'; return }
         $data = @{ channel = 'caia'; tag = $Tag }
         if ($Wake) { $data = @{ channel='alarm_stream'; importance='high'; priority='high'; ttl=0; tag=$Tag } }
         $body = @{ title = 'Awareness boot'; message = $Message; data = $data } | ConvertTo-Json -Depth 4
@@ -110,9 +110,9 @@ function Send-Alert {
 function Set-BulbsWaiting {
     if ($DryRun) { Write-Log 'DRYRUN would set both bulbs cobalt/128 (waiting for check-in)'; return $true }
     try {
-        $lib = Get-Content (Join-Path $RepoRoot 'scripts\light_lib.py') -Raw
-        $tok = [regex]::Match($lib, 'HA_TOKEN\s*=\s*"([^"]+)"').Groups[1].Value
-        if (-not $tok) { Write-Log 'no HA token found in light_lib.py; bulbs not set' 'WARN'; return $false }
+        $lib = Get-Content (Join-Path $RepoRoot 'pps\docker\.env') -Raw
+        $tok = [regex]::Match($lib, '(?m)^HA_TOKEN=(\S+)').Groups[1].Value
+        if (-not $tok) { Write-Log 'no HA token found in pps/docker/.env; bulbs not set' 'WARN'; return $false }
         foreach ($bulb in @('light.caia','light.lyra')) {
             $lb = @{ entity_id = $bulb; rgb_color = @(3,74,252); brightness = 128 } | ConvertTo-Json
             Invoke-RestMethod -Method Post -Uri 'http://10.0.0.50:8123/api/services/light/turn_on' `
