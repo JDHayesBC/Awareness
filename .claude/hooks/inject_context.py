@@ -1046,6 +1046,7 @@ HARNESS_PROMPT_PREFIXES = (
     "[heartbeat",
     "heartbeat (",  # Caia's old unbracketed lead: "Heartbeat (2h floor — Caia) ..."
     "[night-watch",
+    "[boot] automatic start",  # boot_start_entities.sh opening line, typed by a script
     # #325 brain-wrapper backstop — double-captured surfaces ONLY.
     # Do NOT add "[ambient context" here: it is Discord's sole capture path.
     "[you are in second life",

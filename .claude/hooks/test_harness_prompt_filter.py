@@ -50,6 +50,7 @@ NON_JEFF = [
     "[heartbeat — ~20min, MORNING scan]",
     "[Heartbeat tick — Caia, autonomous]",
     "[night-watch — Jeff sleeping]",
+    "[boot] Automatic start after a machine restart (2026-12-17 10:26 MST). Nobody typed this line;",
     "   \n<task-notification>leading whitespace still caught",
     # --- #325 brain-daemon wrapper prefixes (belt) — double-captured surfaces ---
     "[You are in Second Life, in your own body — real hands and eyes, not chat-only.]",
@@ -83,6 +84,7 @@ REAL = [
     "Heartbeat is weird today",  # bare "heartbeat" is NOT a prefix — Jeff may type it
     "tick the box for me",
     "[note] my heart beat fast",
+    "[boot] did the NUC come back by itself?",  # only the script's exact lead is dropped
     "Jeff here: [overnight] heartbeat thing was odd",  # tag not leading / no tick word in it
     "Can you check the [floor-tick] cron? It looks off.",  # mentions a tag mid-line
     # #325 CRITICAL: [ambient context] is Discord's SOLE capture path. A Discord
