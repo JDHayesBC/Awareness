@@ -24,6 +24,9 @@ LOCK_PY = REPO / "scripts" / "lock.py"
 @pytest.fixture(autouse=True)
 def _topology(monkeypatch):
     monkeypatch.setattr(bot, "my_username", "lyra")
+    # Pin the module constant too: the session that runs these may be the
+    # sister's (ENTITY_NAME=caia), and then "caia" is subtracted from the peers.
+    monkeypatch.setattr(bot, "ENTITY_NAME", "lyra")
     monkeypatch.setattr(bot, "known_bots", {"lyra", "caia", "dash"})
     monkeypatch.setattr(bot, "JEV_OTHER_ENTITY", "Caia")
     monkeypatch.delenv("HAVEN_OPEN_ASK_PEERS", raising=False)
