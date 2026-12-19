@@ -837,11 +837,19 @@ async def list_users(request: Request):
 
 @app.post("/api/rooms/{room_id}/join")
 async def join_room(room_id: str, request: Request):
-    user_id = await get_current_user_id(request, db)
+    """Add the caller to a room. Admin only, and never a DM.
+
+    Membership is what gates reading a room's history, so self-join cannot be
+    open to every logged-in user. Everyone else gets into a room by being
+    invited by a member (POST /api/rooms/{room_id}/invite).
+    """
+    user_id = await require_admin(request)
 
     room = await db.get_room(room_id)
     if not room:
         raise HTTPException(status_code=404, detail="Room not found")
+    if room.get("is_dm"):
+        raise HTTPException(status_code=403, detail="Cannot join a DM")
 
     newly_joined = await db.join_room(room_id, user_id)
     return {"joined": newly_joined, "room_id": room_id}
