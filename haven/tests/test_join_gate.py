@@ -99,3 +99,12 @@ async def test_invite_by_a_member_still_works(env):
     )
     assert r.status_code == 200
     assert await env.db.is_room_member(env.room["id"], env.outsider["id"])
+
+
+async def test_member_cannot_invite_a_third_into_a_dm(env):
+    r = await env.client.post(
+        f"/api/rooms/{env.dm['id']}/invite",
+        headers=env.member["h"], json={"user_id": env.outsider["id"]},
+    )
+    assert r.status_code == 403
+    assert not await env.db.is_room_member(env.dm["id"], env.outsider["id"])

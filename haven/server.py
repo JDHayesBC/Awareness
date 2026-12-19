@@ -886,6 +886,9 @@ async def invite_to_room(room_id: str, request: Request, body: InviteRequest):
 
     if not await db.is_room_member(room_id, user_id):
         raise HTTPException(status_code=403, detail="Not a member of this room")
+    if room.get("is_dm"):
+        # A DM stays between its two people; a third reader needs a new room.
+        raise HTTPException(status_code=403, detail="Cannot invite into a DM")
 
     target_user = await db.get_user(body.user_id)
     if not target_user:
