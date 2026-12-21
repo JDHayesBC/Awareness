@@ -115,14 +115,6 @@ async def check_unsummarized_count(client: httpx.AsyncClient, pps_url: str, toke
         json={"token": token},
         timeout=15.0,
     )
-    if resp.status_code == 405:
-        # TRANSITION(status-post): remove after the PPS image rebuild
-        # An older server has only the GET route; retry the old way, once.
-        resp = await client.get(
-            f"{pps_url}/tools/summary_stats",
-            params={"token": token},
-            timeout=15.0,
-        )
     resp.raise_for_status()
     data = resp.json()
     # summary_stats returns "unsummarized_messages" (not "unsummarized_count")

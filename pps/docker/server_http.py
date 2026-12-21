@@ -290,6 +290,21 @@ class TokenOnlyRequest(BaseModel):
     token: str = ""
 
 
+def _refuse_token_in_url(request: Request):
+    """400 if a GET carries a `token` query parameter, else None.
+
+    The access log records every URL, so a token sent this way is already
+    written to the log by the time we refuse it. The refusal makes the caller
+    fail loudly, so it gets fixed and does not keep leaking.
+    """
+    if "token" in request.query_params:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Do not send the token in the URL. POST it in the JSON body."},
+        )
+    return None
+
+
 class AnchorDeleteRequest(BaseModel):
     """Request to delete a word-photo anchor."""
     filename: str
@@ -3873,14 +3888,18 @@ def _summary_stats_response(token: str):
 
 
 @app.get("/tools/summary_stats")
-async def summary_stats(token: str = ""):
+async def summary_stats(request: Request):
     """
     Get statistics about message summarization.
     Shows count of unsummarized messages and recent summary activity.
 
-    GET keeps the token in the query string for old callers; new callers use POST.
+    GET takes no token. A token in the query string is refused, because the
+    access log records every URL; callers with a token use POST.
     """
-    return _summary_stats_response(token)
+    refusal = _refuse_token_in_url(request)
+    if refusal:
+        return refusal
+    return _summary_stats_response("")
 
 
 @app.post("/tools/summary_stats")
@@ -3909,15 +3928,18 @@ def _graphiti_ingestion_stats_response(token: str):
 
 
 @app.get("/tools/graphiti_ingestion_stats")
-async def graphiti_ingestion_stats(token: str = ""):
+async def graphiti_ingestion_stats(request: Request):
     """
     Get statistics about Graphiti batch ingestion.
     Shows count of uningested messages and recent ingestion activity.
     Use to decide if batch ingestion is needed.
 
-    GET keeps the token in the query string for old callers; new callers use POST.
+    GET takes no token. A token in the query string is refused; use POST.
     """
-    return _graphiti_ingestion_stats_response(token)
+    refusal = _refuse_token_in_url(request)
+    if refusal:
+        return refusal
+    return _graphiti_ingestion_stats_response("")
 
 
 @app.post("/tools/graphiti_ingestion_stats")

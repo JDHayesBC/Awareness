@@ -70,15 +70,11 @@ def test_proxy_posts_token_in_body(monkeypatch, proxy, tool):
 
 
 @pytest.mark.parametrize("tool", TOOLS)
-def test_proxy_405_retries_once_with_get(monkeypatch, proxy, tool):
+def test_proxy_405_does_not_fall_back_to_get(monkeypatch, proxy, tool):
+    # The GET fallback for old server images was removed on 2026-12-21.
     calls = _fake_requests(monkeypatch, proxy, 405)
-    out = proxy._forward(tool, {})
-    assert "unsummarized_messages" in out[0].text
-    assert [c[0] for c in calls] == ["POST", "GET"]
-    # The fallback is the old behaviour exactly: a plain GET. The proxy never
-    # sent a token in the URL before, and the fallback must not start.
-    assert calls[1][3] is None
-    assert "?" not in calls[1][1] and TOKEN not in calls[1][1]
+    proxy._forward(tool, {})
+    assert [c[0] for c in calls] == ["POST"]
 
 
 @pytest.mark.parametrize("tool", TOOLS)
@@ -102,6 +98,7 @@ def http_ns():
     src = SERVER_HTTP.read_text()
     tree = ast.parse(src)
     want = {"_summary_stats_response", "_graphiti_ingestion_stats_response",
+            "_refuse_token_in_url",
             "summary_stats", "summary_stats_post",
             "graphiti_ingestion_stats", "graphiti_ingestion_stats_post"}
     chunks, found = [], set()
@@ -129,6 +126,7 @@ def http_ns():
     )
     ns = {
         "TokenOnlyRequest": TokenOnlyRequest,
+        "Request": object,  # only used as an annotation by the GET routes
         "check_auth": check_auth,
         "ENTITY_TOKEN": "e", "MASTER_TOKEN": "m", "ENTITY_NAME": "n",
         "message_summaries": layer,
@@ -142,28 +140,49 @@ def http_ns():
     return ns
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("get_name,post_name", [
+def _get_request(**query):
+    """Stand-in for a FastAPI Request: the GET routes read only query_params."""
+    return SimpleNamespace(query_params=dict(query))
+
+
+ROUTE_PAIRS = [
     ("summary_stats", "summary_stats_post"),
     ("graphiti_ingestion_stats", "graphiti_ingestion_stats_post"),
-])
-async def test_get_and_post_return_same_payload(http_ns, get_name, post_name):
-    via_get = await http_ns[get_name](token="good")
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("get_name,post_name", ROUTE_PAIRS)
+async def test_post_with_good_token_returns_payload(http_ns, get_name, post_name):
     via_post = await http_ns[post_name](http_ns["TokenOnlyRequest"](token="good"))
-    assert via_get == via_post
-    assert isinstance(via_get, dict)
+    assert isinstance(via_post, dict)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("get_name,post_name", [
-    ("summary_stats", "summary_stats_post"),
-    ("graphiti_ingestion_stats", "graphiti_ingestion_stats_post"),
-])
-async def test_get_and_post_both_403_on_bad_token(http_ns, get_name, post_name):
-    r1 = await http_ns[get_name](token="nope")
-    r2 = await http_ns[post_name](http_ns["TokenOnlyRequest"](token="nope"))
-    assert r1.status_code == r2.status_code == 403
-    assert r1.content == r2.content
+@pytest.mark.parametrize("get_name,post_name", ROUTE_PAIRS)
+async def test_get_refuses_token_in_url_before_auth(http_ns, get_name, post_name):
+    # Even a GOOD token in the URL is refused, and auth is never consulted.
+    r = await http_ns[get_name](_get_request(token="good"))
+    assert r.status_code == 400
+    assert "URL" in r.content["error"]
+    assert http_ns["_auth_calls"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("get_name,post_name", ROUTE_PAIRS)
+async def test_get_without_token_authenticates_as_empty(http_ns, get_name, post_name):
+    # A plain GET carries no credential: auth sees "" (the fake rejects it,
+    # as strict mode would; permissive mode lets it through).
+    r = await http_ns[get_name](_get_request())
+    assert r.status_code == 403
+    assert http_ns["_auth_calls"][0][0] == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("get_name,post_name", ROUTE_PAIRS)
+async def test_post_403_on_bad_token(http_ns, get_name, post_name):
+    r = await http_ns[post_name](http_ns["TokenOnlyRequest"](token="nope"))
+    assert r.status_code == 403
 
 
 def test_routes_are_registered_for_both_methods():

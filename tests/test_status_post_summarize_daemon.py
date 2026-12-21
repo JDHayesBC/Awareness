@@ -1,4 +1,4 @@
-"""summary_stats goes by POST (token in body); GET only on a 405 from an old server."""
+"""summary_stats goes by POST (token in body); there is no GET fallback."""
 import importlib.util
 import sys
 from pathlib import Path
@@ -44,7 +44,8 @@ async def test_post_first_token_in_body_no_query(daemon):
 
 
 @pytest.mark.asyncio
-async def test_405_retries_once_with_get(daemon):
+async def test_405_raises_and_never_sends_a_get(daemon):
+    # The GET fallback put the token in the URL; removed on 2026-12-21.
     seen = []
 
     def handler(r):
@@ -54,8 +55,10 @@ async def test_405_retries_once_with_get(daemon):
 
     client = _client(handler, seen)
     async with client:
-        assert await daemon.check_unsummarized_count(client, "http://pps", TOKEN) == 12
-    assert [r.method for r in seen] == ["POST", "GET"]
+        with pytest.raises(httpx.HTTPStatusError):
+            await daemon.check_unsummarized_count(client, "http://pps", TOKEN)
+    assert [r.method for r in seen] == ["POST"]
+    assert all(TOKEN not in str(r.url) for r in seen)
 
 
 @pytest.mark.asyncio

@@ -57,10 +57,6 @@ def check_unsummarized_count() -> int:
         token = _load_entity_token()
         url = f"http://{PPS_HOST}:{PPS_PORT}/tools/summary_stats"
         response = requests.post(url, json={"token": token}, timeout=5)
-        if response.status_code == 405:
-            # TRANSITION(status-post): remove after the PPS image rebuild
-            # Old server has only the GET route; retry the old way, once.
-            response = requests.get(url, params={"token": token}, timeout=5)
         if response.status_code == 200:
             stats = response.json()
             count = stats.get("unsummarized_messages", 0)

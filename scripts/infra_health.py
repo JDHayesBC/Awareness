@@ -94,9 +94,9 @@ def _http_get(url: str, timeout: int = 5) -> Optional[dict]:
 def _http_post_json(url: str, payload: dict, timeout: int = 5) -> Optional[dict]:
     """POST payload as JSON, return parsed JSON or None on any error.
 
-    Keeps secrets (the token) in the body instead of the URL. HTTP 405 is
-    re-raised (not swallowed) so a caller can fall back to a GET during
-    the transition; every other failure returns None like _http_get.
+    Keeps secrets (the token) in the body instead of the URL. Any failure
+    returns None, like _http_get. There is no GET fallback: the token never
+    goes in a URL.
     """
     req = urllib.request.Request(
         url,
@@ -107,22 +107,13 @@ def _http_post_json(url: str, payload: dict, timeout: int = 5) -> Optional[dict]
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode())
-    except urllib.error.HTTPError as e:
-        if e.code == 405:
-            raise
-        return None
     except Exception:
         return None
 
 
 def _summary_stats(base: str, token: str) -> Optional[dict]:
-    """Fetch summary_stats: POST first, GET only if an old server says 405."""
-    try:
-        return _http_post_json(f"{base}/tools/summary_stats", {"token": token})
-    except urllib.error.HTTPError:
-        # TRANSITION(status-post): remove after the PPS image rebuild
-        # Old server has only the GET route; retry the old way, once.
-        return _http_get(f"{base}/tools/summary_stats?token={token}")
+    """Fetch summary_stats by POST, token in the body. None on any failure."""
+    return _http_post_json(f"{base}/tools/summary_stats", {"token": token})
 
 
 # ─── Individual checks ──────────────────────────────────────────────────────

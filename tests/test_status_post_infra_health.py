@@ -1,4 +1,4 @@
-"""infra_health summary_stats: POST first, GET only on 405; stdlib urllib faked."""
+"""infra_health summary_stats: POST only, token in the body; stdlib urllib faked."""
 import importlib.util
 import io
 import json
@@ -64,15 +64,17 @@ def test_post_first_token_in_body_no_query(monkeypatch, ih):
     assert json.loads(body) == {"token": TOKEN}
 
 
-def test_405_retries_once_with_get(monkeypatch, ih):
+def test_405_returns_none_and_never_sends_a_get(monkeypatch, ih):
+    # The GET fallback put the token in the URL; removed on 2026-12-21.
     def responder(m, u):
         if m == "POST":
             raise _http_error(u, 405)
         return _Resp({"unsummarized_messages": 9})
 
     calls = _install(monkeypatch, ih, responder)
-    assert ih._summary_stats("http://h", TOKEN) == {"unsummarized_messages": 9}
-    assert [c[0] for c in calls] == ["POST", "GET"]
+    assert ih._summary_stats("http://h", TOKEN) is None
+    assert [c[0] for c in calls] == ["POST"]
+    assert all(TOKEN not in c[1] for c in calls)
 
 
 def test_500_returns_none_and_does_not_fall_back(monkeypatch, ih):
