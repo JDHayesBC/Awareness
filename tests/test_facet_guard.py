@@ -63,3 +63,34 @@ def test_guard_runs_inside_validation(extractor):
         ("Mask", "Robin", "SpouseOf"),
     ]
     assert out[0].fact_text == "Sam speaks as Mask."
+
+
+def test_model_is_not_offered_the_type():
+    from layers.entity_extractor import _format_edge_type_summary
+    summary = _format_edge_type_summary()
+    assert "FacetOf" not in summary and "SpouseOf" in summary
+
+
+def test_model_written_facet_edges(extractor):
+    ents = [{"name": n, "type": "Person"} for n in ("Sam", "Mask", "Robin")]
+    rels = [
+        {"source": "Sam", "target": "Mask", "type": "FacetOf", "fact": "Backwards."},
+        {"source": "Mask", "target": "Sam", "type": "FacetOf", "fact": "Right way."},
+        {"source": "Robin", "target": "Mask", "type": "FacetOf", "fact": "Not a facet pair."},
+        {"source": "Mask", "target": "Robin", "type": "FacetOf", "fact": "Not a facet pair."},
+    ]
+    _, out = extractor._validate_and_build(
+        {"entities": ents, "relationships": rels}, entity_name="caia")
+    assert [(r.source_name, r.target_name, r.edge_type, r.fact_text) for r in out] == [
+        ("Mask", "Sam", "FacetOf", "Backwards."),
+        ("Mask", "Sam", "FacetOf", "Right way."),
+    ]
+
+
+def test_without_a_list_no_facet_edge_survives(tmp_path, monkeypatch):
+    monkeypatch.setenv("PPS_FACETS_FILE", str(tmp_path / "absent.txt"))
+    _, out = EntityExtractor()._validate_and_build(
+        {"entities": [{"name": "Sam", "type": "Person"}, {"name": "Mask", "type": "Person"}],
+         "relationships": [{"source": "Mask", "target": "Sam", "type": "FacetOf", "fact": "x y."}]},
+        entity_name="caia")
+    assert out == []

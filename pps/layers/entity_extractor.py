@@ -84,8 +84,10 @@ def retype_facet_edge(
     """A SpouseOf edge between a facet and its own person is identity, not a
     marriage: return it as FacetOf, pointing facet -> person. Every other edge
     comes back unchanged, including a facet's bonds with OTHER people (those
-    relationships are real) and the person's marriage to anyone else."""
-    if edge_type != "SpouseOf":
+    relationships are real) and the person's marriage to anyone else. A FacetOf
+    edge the model wrote itself gets the same treatment, so a listed pair
+    always ends up pointing facet -> person."""
+    if edge_type not in ("SpouseOf", "FacetOf"):
         return source, target, edge_type
     s, t = source.strip().lower(), target.strip().lower()
     if facets.get(s) == t:
@@ -475,6 +477,18 @@ Common edge types: Loves, CaresFor, CollaboratesWith, WorksOn, LivesIn, Believes
                 norm_source, norm_target, edge_type, self._facets
             )
 
+            # FacetOf is only true for a listed facet and its own person. The
+            # model is never offered the type; if it writes one anyway for
+            # some other pair, we cannot verify it, so it is dropped.
+            if edge_type == "FacetOf" and (
+                self._facets.get(norm_source.lower()) != norm_target.lower()
+            ):
+                logger.debug(
+                    "Rejected relationship (FacetOf outside the facet list): %r -> %r",
+                    norm_source, norm_target,
+                )
+                continue
+
             # Look up entity types for constraint checking
             source_type = entity_type_map.get(norm_source.lower())
             target_type = entity_type_map.get(norm_target.lower())
@@ -621,7 +635,9 @@ def _format_edge_type_summary() -> str:
     """Build a compact summary of valid entity-pair → edge-type mappings for the prompt."""
     lines = []
     for (src, tgt), edges in EDGE_TYPE_MAP.items():
-        lines.append(f"  {src} → {tgt}: {', '.join(edges)}")
+        # FacetOf is written only by the facet guard, never offered to the model.
+        offered = [e for e in edges if e != "FacetOf"]
+        lines.append(f"  {src} → {tgt}: {', '.join(offered)}")
     return "\n".join(lines)
 
 
