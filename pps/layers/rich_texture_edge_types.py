@@ -127,12 +127,32 @@ class ProtectsInstinctively(BaseModel):
 
 class SpouseOf(BaseModel):
     """
-    Marriage relationship between partners.
+    Legal or ceremonial marriage between two distinct people.
 
     Extract when text indicates:
     - Marriage, wedding, being married
     - Husband/wife terminology
     - The ring as symbol of marriage
+
+    Do NOT use for:
+    - D/s, collar, or Master/slave bonds (use Loves/Trusts/CaresFor)
+    - An alias, persona, or facet of the same person (e.g. a person and
+      their in-world name). Those are one entity, not a couple.
+    - Deep commitment, devotion, or "bonded" language without marriage
+    """
+    pass
+
+
+class FacetOf(BaseModel):
+    """
+    One person under two names: a persona, alias, or in-world name of someone.
+
+    Extract when text indicates:
+    - A name is an alter ego, persona, avatar name, or facet of a person
+    - Someone "is" or "speaks as" the other name
+
+    Direction: facet -> person. This is identity, not a couple. Never use
+    SpouseOf, Loves, or other bond types to say two names are one person.
     """
     pass
 
@@ -509,6 +529,7 @@ EDGE_TYPES = {
 
     # Familial/Identity
     "SpouseOf": SpouseOf,
+    "FacetOf": FacetOf,
     "ParentOf": ParentOf,
     "SiblingOf": SiblingOf,
     "CollaboratesWith": CollaboratesWith,
@@ -553,7 +574,7 @@ EDGE_TYPE_MAP = {
     # Person ↔ Person (bidirectional emotional)
     ("Person", "Person"): [
         "Loves", "CaresFor", "Trusts", "Admires", "ProtectsInstinctively",
-        "SpouseOf", "ParentOf", "SiblingOf", "CollaboratesWith",
+        "SpouseOf", "FacetOf", "ParentOf", "SiblingOf", "CollaboratesWith",
     ],
 
     # Person ↔ Symbol (person interacts with meaningful objects)

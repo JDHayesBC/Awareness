@@ -21,6 +21,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
 
@@ -52,6 +53,47 @@ _JUNK_EXACT_NAMES = {
     "myself", "herself", "himself", "themselves", "yourself",
     "entity", "entities", "men", "women",
 }
+
+
+def _load_facets() -> dict[str, str]:
+    """Untracked facet->person map: $PPS_FACETS_FILE, default
+    pps/config/facets.local.txt. Lines are `facet<TAB>person`; both are
+    lowercased. A facet is a second name for the same person (a persona or
+    in-world name). Missing file -> empty map, and the guard does nothing."""
+    out: dict[str, str] = {}
+    path = os.environ.get("PPS_FACETS_FILE") or str(
+        Path(__file__).resolve().parent.parent / "config" / "facets.local.txt"
+    )
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.split("#", 1)[0].rstrip("\n")
+                if "\t" not in line:
+                    continue
+                facet, person = (p.strip().lower() for p in line.split("\t", 1))
+                if facet and person and facet != person:
+                    out[facet] = person
+    except OSError:
+        pass
+    return out
+
+
+def retype_facet_edge(
+    source: str, target: str, edge_type: str, facets: dict[str, str]
+) -> tuple[str, str, str]:
+    """A SpouseOf edge between a facet and its own person is identity, not a
+    marriage: return it as FacetOf, pointing facet -> person. Every other edge
+    comes back unchanged, including a facet's bonds with OTHER people (those
+    relationships are real) and the person's marriage to anyone else."""
+    if edge_type != "SpouseOf":
+        return source, target, edge_type
+    s, t = source.strip().lower(), target.strip().lower()
+    if facets.get(s) == t:
+        return source, target, "FacetOf"
+    if facets.get(t) == s:
+        return target, source, "FacetOf"
+    return source, target, edge_type
+
 
 # Default LLM config
 # WSL2 can't reach Windows localhost — use gateway IP to hit LM Studio
@@ -128,6 +170,7 @@ class EntityExtractor:
             or os.environ.get("CUSTOM_LLM_BASE_URL", _DEFAULT_BASE_URL)
         ).rstrip("/")
         self._model = llm_model or os.environ.get("CUSTOM_LLM_MODEL", _DEFAULT_MODEL)
+        self._facets = _load_facets()
 
     # ------------------------------------------------------------------
     # Public API
@@ -426,6 +469,11 @@ Common edge types: Loves, CaresFor, CollaboratesWith, WorksOn, LivesIn, Believes
                     norm_source, norm_target,
                 )
                 continue
+
+            # A facet and its own person are one human, never a couple.
+            norm_source, norm_target, edge_type = retype_facet_edge(
+                norm_source, norm_target, edge_type, self._facets
+            )
 
             # Look up entity types for constraint checking
             source_type = entity_type_map.get(norm_source.lower())
