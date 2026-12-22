@@ -127,15 +127,19 @@ class ProtectsInstinctively(BaseModel):
 
 class SpouseOf(BaseModel):
     """
-    Legal or ceremonial marriage between two distinct people.
+    Marriage between two distinct people, legal, ceremonial, or as the
+    people themselves name it.
 
     Extract when text indicates:
     - Marriage, wedding, being married
-    - Husband/wife terminology
+    - Husband/wife terminology, including when the people in the
+      relationship use it of themselves ("wives", "my husband")
     - The ring as symbol of marriage
 
     Do NOT use for:
-    - D/s, collar, or Master/slave bonds (use Loves/Trusts/CaresFor)
+    - Mere kink or play with no committed bond. A D/s or collar bond
+      that is a real, lasting commitment IS SpouseOf: the root is love,
+      not kink (household decision, 2026-12-22).
     - An alias, persona, or facet of the same person (e.g. a person and
       their in-world name). Those are one entity, not a couple.
     - Deep commitment, devotion, or "bonded" language without marriage
