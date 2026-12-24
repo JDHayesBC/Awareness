@@ -344,7 +344,7 @@ class EntityExtractor:
                 f"LLM returned invalid JSON after retry. Raw response: {raw[:500]!r}"
             )
 
-        entities, relationships = self._validate_and_build(parsed, resolved_entity)
+        entities, relationships, refusals = self._validate(parsed, resolved_entity)
 
         logger.info(
             "Extraction complete: %d entities, %d relationships (%d validation rejections)",
@@ -358,7 +358,7 @@ class EntityExtractor:
             relationships=relationships,
             raw_response=raw,
             masked_blocks=n_masked,
-            refusals=list(self._refusals),
+            refusals=refusals,
         )
 
     # ------------------------------------------------------------------
@@ -512,6 +512,19 @@ Common edge types: Loves, CaresFor, CollaboratesWith, WorksOn, LivesIn, Believes
         parsed: dict,
         entity_name: str,
     ) -> tuple[list[ExtractedEntity], list[ExtractedRelationship]]:
+        """Validate one parse. The refused edges of this call are left on
+        self._refusals as a convenience for callers of this method only;
+        extract() does not read that attribute (two extractions on one
+        extractor can overlap), it takes them from _validate()."""
+        entities, relationships, refusals = self._validate(parsed, entity_name)
+        self._refusals = refusals
+        return entities, relationships
+
+    def _validate(
+        self,
+        parsed: dict,
+        entity_name: str,
+    ) -> tuple[list[ExtractedEntity], list[ExtractedRelationship], list[dict]]:
         """
         Validate raw parsed data and build typed result objects.
 
@@ -546,7 +559,7 @@ Common edge types: Loves, CaresFor, CollaboratesWith, WorksOn, LivesIn, Believes
         # Validate relationships
         raw_relationships = parsed.get("relationships") or []
         relationships: list[ExtractedRelationship] = []
-        self._refusals = []
+        refusals: list[dict] = []
 
         for item in raw_relationships:
             if not isinstance(item, dict):
@@ -610,7 +623,7 @@ Common edge types: Loves, CaresFor, CollaboratesWith, WorksOn, LivesIn, Believes
                     raw_source=source, raw_target=target,
                     edge_type=edge_type, fact=fact,
                 )
-                self._refusals.append(refusal)
+                refusals.append(refusal)
                 logger.warning(
                     "SPOUSE GUARD refused %r -[%s]-> %r (%s%s)",
                     norm_source, edge_type, norm_target, refusal["reason"],
@@ -638,7 +651,7 @@ Common edge types: Loves, CaresFor, CollaboratesWith, WorksOn, LivesIn, Believes
                 fact_text=fact,
             ))
 
-        return entities, relationships
+        return entities, relationships, refusals
 
     def _validate_entity(self, name: str, entity_type: str) -> bool:
         """

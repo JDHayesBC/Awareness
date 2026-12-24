@@ -1,6 +1,7 @@
 """Marriage-edge guard (#424). SpouseOf only: the same name at both ends is
 refused, a role word in a name is refused, and a listed co-wife pair is
 written as CoWifeOf. Every other edge, and every other marriage, is untouched."""
+import asyncio
 import json
 import logging
 import sys
@@ -186,3 +187,59 @@ def test_refusal_log_path_and_failure_never_raise(tmp_path, monkeypatch):
     custom_graph._log_refusals([{"reason": "x"}], 1, "no-such-entity-here", "c")  # no path: no raise
     monkeypatch.setenv("PPS_GRAPH_REFUSAL_LOG", str(tmp_path / "missing_dir" / "x.jsonl"))
     custom_graph._log_refusals([{"reason": "x"}], 1, "ana", "c")  # unwritable: no raise
+
+
+def test_overlapping_extractions_keep_their_own_refusals(files, monkeypatch):
+    """Two extract() calls on ONE extractor, interleaved: A starts and waits
+    in the model call, B runs start to finish, then A resumes. Each result
+    must carry only its own refusals."""
+    ex = EntityExtractor()
+    ents = [{"name": n, "type": "Person"} for n in ("Sam", "Pat", "The Wives")]
+    replies = {
+        "A": {"entities": ents, "relationships": [
+            {"source": "Sam", "target": "Sam", "type": "SpouseOf", "fact": "A1"},
+            {"source": "Sam", "target": "The Wives", "type": "SpouseOf", "fact": "A2"}]},
+        "B": {"entities": ents, "relationships": [
+            {"source": "Pat", "target": "Pat", "type": "SpouseOf", "fact": "B1"}]},
+        "C": {"entities": ents, "relationships": [
+            {"source": "Sam", "target": "Pat", "type": "SpouseOf", "fact": "C1"}]},
+    }
+    order = []
+    sentinel = ex._refusals = [{"reason": "left by an earlier caller"}]
+
+    async def run():
+        b_done, c_done = asyncio.Event(), asyncio.Event()
+
+        async def fake_llm(prompt):
+            key = next(k for k in "ABC" if f"message {k}" in prompt)
+            order.append(f"start {key}")
+            if key == "A":           # A parks here until B and C have finished
+                await b_done.wait()
+                await c_done.wait()
+            order.append(f"reply {key}")
+            return json.dumps(replies[key])
+
+        monkeypatch.setattr(ex, "_call_llm", fake_llm)
+
+        async def one(key, done=None):
+            res = await ex.extract(f"message {key}", channel="terminal",
+                                   speaker="Sam", entity_name="ana")
+            order.append(f"done {key}")
+            if done:
+                done.set()
+            return res
+
+        return await asyncio.gather(one("A"), one("B", b_done), one("C", c_done))
+
+    a, b, c = asyncio.run(run())
+    # The interleaving really happened: A began first and finished last.
+    assert order[0] == "start A" and order[-1] == "done A"
+    assert order.index("done B") < order.index("reply A")
+    assert [r["fact"] for r in a.refusals] == ["A1", "A2"]
+    assert [r["reason"] for r in a.refusals] == ["same_entity", "role_word"]
+    assert [r["fact"] for r in b.refusals] == ["B1"]
+    assert c.refusals == [] and [r.fact_text for r in c.relationships] == ["C1"]
+    assert a.refusals is not b.refusals
+    # extract() neither reads nor writes the shared attribute, so there is
+    # nothing for one call to overwrite. (This line fails on fb43a4c.)
+    assert ex._refusals is sentinel
