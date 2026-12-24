@@ -189,6 +189,24 @@ def test_refusal_log_path_and_failure_never_raise(tmp_path, monkeypatch):
     custom_graph._log_refusals([{"reason": "x"}], 1, "ana", "c")  # unwritable: no raise
 
 
+def test_refusal_log_uses_the_path_the_caller_gave(tmp_path, monkeypatch):
+    """The host ingest sets neither $ENTITY_PATH nor an entity name (seen live
+    2026-12-23: 'no refusal log path'), so the scripts hand the layer a path."""
+    monkeypatch.delenv("PPS_GRAPH_REFUSAL_LOG", raising=False)
+    monkeypatch.delenv("ENTITY_PATH", raising=False)
+    monkeypatch.delenv("ENTITY_NAME", raising=False)
+    log = tmp_path / "graph_refusals.jsonl"
+    refusal = {"reason": "cowife_unlisted", "token": None, "source": "Pat", "target": "Ana"}
+    custom_graph._log_refusals([refusal], 77, None, "haven:room")  # nothing derivable: no file, no raise
+    assert not log.exists()
+    custom_graph._log_refusals([refusal], 77, None, "haven:room", path=str(log))
+    row = json.loads(log.read_text().strip())
+    assert row["source_msg_id"] == 77 and row["reason"] == "cowife_unlisted"
+    layer = custom_graph.CustomGraphLayer(group_id="g", refusal_log_path=log)
+    assert layer._refusal_log_path == str(log)
+    assert custom_graph.CustomGraphLayer(group_id="g")._refusal_log_path is None
+
+
 def test_overlapping_extractions_keep_their_own_refusals(files, monkeypatch):
     """Two extract() calls on ONE extractor, interleaved: A starts and waits
     in the model call, B runs start to finish, then A resumes. Each result

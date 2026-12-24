@@ -344,6 +344,8 @@ async def ingest_entity(entity: str) -> dict:
         neo4j_user=NEO4J_USER,
         neo4j_password=NEO4J_PASSWORD,
         group_id=group_id,
+        # Refused marriage edges (#424) go beside this entity's own database.
+        refusal_log_path=str(Path(db_path).parent / "graph_refusals.jsonl"),
     )
 
     health = await layer.health()

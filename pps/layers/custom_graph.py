@@ -792,13 +792,18 @@ def _refusal_log_path(entity_name: str | None) -> str | None:
     return None
 
 
-def _log_refusals(refusals, src_msg_id, entity_name, channel) -> None:
+def _log_refusals(refusals, src_msg_id, entity_name, channel, path=None) -> None:
     """Append one JSON line per refused edge. Never raises: a logging fault
-    must not fail ingestion, and the refusal itself already happened."""
+    must not fail ingestion, and the refusal itself already happened.
+
+    `path` is the caller's own log file (the host ingest scripts pass the one
+    beside the entity's conversations.db; they set neither $ENTITY_PATH nor an
+    entity name, so nothing could be derived there). Without it the path is
+    derived by _refusal_log_path()."""
     if not refusals:
         return
     try:
-        path = _refusal_log_path(entity_name)
+        path = path or _refusal_log_path(entity_name)
         if path is None:
             logger.warning(
                 "CustomGraphLayer: %d refused edge(s) on row %s, no refusal log path",
@@ -833,7 +838,9 @@ class CustomGraphLayer(PatternLayer):
         neo4j_user: str | None = None,
         neo4j_password: str | None = None,
         group_id: str | None = None,
+        refusal_log_path: str | None = None,
     ) -> None:
+        self._refusal_log_path = str(refusal_log_path) if refusal_log_path else None
         self._uri = neo4j_uri or os.environ.get("NEO4J_URI", _DEFAULT_NEO4J_URI)
         self._user = neo4j_user or os.environ.get("NEO4J_USER", _DEFAULT_NEO4J_USER)
         self._password = neo4j_password or os.environ.get("NEO4J_PASSWORD", "")
@@ -919,7 +926,10 @@ class CustomGraphLayer(PatternLayer):
 
         # Marriage edges the spouse guard refused (#424). Logged with the row
         # id before any early return: the log is the review queue.
-        _log_refusals(getattr(result, "refusals", None), src_msg_id, entity_name, channel)
+        _log_refusals(
+            getattr(result, "refusals", None), src_msg_id, entity_name, channel,
+            path=getattr(self, "_refusal_log_path", None),
+        )
 
         # Quoted blocks the extractor was not shown (#424). Recorded per row so
         # that what the mask removed can be counted and not estimated.
