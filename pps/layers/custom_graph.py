@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import math
 import os
@@ -770,6 +771,51 @@ def edge_metadata(edge_type, created_at, mention_count=None, now=None) -> dict:
     return meta
 
 
+def _refusal_log_path(entity_name: str | None) -> str | None:
+    """$PPS_GRAPH_REFUSAL_LOG, else <entity folder>/data/graph_refusals.jsonl
+    (from $ENTITY_PATH, or entities/<name>/ beside this package). None when no
+    entity folder can be found; the refusal is then in the process log only."""
+    explicit = os.environ.get("PPS_GRAPH_REFUSAL_LOG")
+    if explicit:
+        return explicit
+    candidates = []
+    if os.environ.get("ENTITY_PATH"):
+        candidates.append(os.environ["ENTITY_PATH"])
+    name = (entity_name or os.environ.get("ENTITY_NAME") or "").strip().lower()
+    if name and re.fullmatch(r"[a-z0-9_-]+", name):
+        repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        candidates.append(os.path.join(repo, "entities", name))
+    for folder in candidates:
+        data = os.path.join(folder, "data")
+        if os.path.isdir(data):
+            return os.path.join(data, "graph_refusals.jsonl")
+    return None
+
+
+def _log_refusals(refusals, src_msg_id, entity_name, channel) -> None:
+    """Append one JSON line per refused edge. Never raises: a logging fault
+    must not fail ingestion, and the refusal itself already happened."""
+    if not refusals:
+        return
+    try:
+        path = _refusal_log_path(entity_name)
+        if path is None:
+            logger.warning(
+                "CustomGraphLayer: %d refused edge(s) on row %s, no refusal log path",
+                len(refusals), src_msg_id,
+            )
+            return
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(path, "a", encoding="utf-8") as fh:
+            for r in refusals:
+                fh.write(json.dumps(
+                    {"logged_at": now, "source_msg_id": src_msg_id, "channel": channel, **r},
+                    ensure_ascii=False,
+                ) + "\n")
+    except Exception as exc:
+        logger.warning("CustomGraphLayer: refusal log write failed: %s: %s", type(exc).__name__, exc)
+
+
 class CustomGraphLayer(PatternLayer):
     """
     Custom knowledge graph layer replacing Graphiti.
@@ -870,6 +916,10 @@ class CustomGraphLayer(PatternLayer):
         except Exception as exc:
             logger.error("CustomGraphLayer.store: extraction failed: %s: %s", type(exc).__name__, exc)
             return False
+
+        # Marriage edges the spouse guard refused (#424). Logged with the row
+        # id before any early return: the log is the review queue.
+        _log_refusals(getattr(result, "refusals", None), src_msg_id, entity_name, channel)
 
         # Quoted blocks the extractor was not shown (#424). Recorded per row so
         # that what the mask removed can be counted and not estimated.

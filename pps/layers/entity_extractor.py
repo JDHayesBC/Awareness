@@ -97,6 +97,108 @@ def retype_facet_edge(
     return source, target, edge_type
 
 
+# Words that name a role, never a person. A node whose name holds one of these
+# as a whole token ("The Wives", "The Other Wife") is an unresolved reference,
+# so a marriage edge on it cannot be checked. This minimum is always on; the
+# optional file only adds to it.
+_ROLE_WORDS_BUILTIN = frozenset({
+    "wife", "wives", "husband", "husbands", "spouse", "spouses",
+})
+
+
+def _load_role_words() -> frozenset[str]:
+    """Built-in role words plus any in $PPS_ROLE_WORDS_FILE (default
+    pps/config/role_words.local.txt, one lowercase word per line, `#`
+    comments). A missing file leaves the built-in minimum in force."""
+    words = set(_ROLE_WORDS_BUILTIN)
+    path = os.environ.get("PPS_ROLE_WORDS_FILE") or str(
+        Path(__file__).resolve().parent.parent / "config" / "role_words.local.txt"
+    )
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                word = line.split("#", 1)[0].strip().lower()
+                if word and re.fullmatch(r"[a-z]+", word):
+                    words.add(word)
+    except OSError:
+        pass
+    return frozenset(words)
+
+
+def _load_cowives() -> frozenset[frozenset[str]]:
+    """Untracked list of co-wife pairs: $PPS_COWIVES_FILE, default
+    pps/config/cowives.local.txt. Lines are `name<TAB>name`, lowercased; order
+    within a line does not matter. Two people on one line are married to the
+    same person and not to each other. Missing file -> empty set: such a pair
+    then stays SpouseOf (the statement is kept, with a less exact type), and
+    one warning says so."""
+    out: set[frozenset[str]] = set()
+    path = os.environ.get("PPS_COWIVES_FILE") or str(
+        Path(__file__).resolve().parent.parent / "config" / "cowives.local.txt"
+    )
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.split("#", 1)[0].rstrip("\n")
+                if "\t" not in line:
+                    continue
+                a, b = (p.strip().lower() for p in line.split("\t", 1))
+                if a and b and a != b:
+                    out.add(frozenset((a, b)))
+    except OSError:
+        logger.warning(
+            "SPOUSE GUARD: co-wife file %s is missing or unreadable. Co-wife "
+            "pairs will be written as SpouseOf until it is restored.", path,
+        )
+    return frozenset(out)
+
+
+def _name_tokens(name: str) -> list[str]:
+    """Lowercase runs of letters: "The Sister-wife" -> the, sister, wife;
+    "Entity's Wife" -> entity, s, wife; "Wifey" -> wifey."""
+    return re.findall(r"[a-z]+", name.lower())
+
+
+def guard_spouse_edge(
+    source: str,
+    target: str,
+    edge_type: str,
+    cowives: frozenset[frozenset[str]],
+    role_words: frozenset[str] = _ROLE_WORDS_BUILTIN,
+) -> tuple[str, str, str, dict | None]:
+    """Checks that apply to marriage edges only. Returns the edge and a
+    refusal; when the refusal is not None the edge must not be written.
+
+    SpouseOf:
+      1. the same name at both ends -> refused ("same_entity"). Nobody is
+         their own spouse. Other edge types keep their self-loops; some of
+         those are true.
+      2. a role word as a whole token in either name -> refused ("role_word",
+         with the token). The name is a reference nobody resolved.
+      3. a listed co-wife pair -> written as CoWifeOf, direction kept.
+      Everything else is returned unchanged.
+    CoWifeOf written by the model itself (it is never offered the type) is
+    kept for a listed pair and refused for any other ("cowife_unlisted").
+    """
+    if edge_type not in ("SpouseOf", "CoWifeOf"):
+        return source, target, edge_type, None
+    s, t = source.strip().casefold(), target.strip().casefold()
+    listed = frozenset((s, t)) in cowives
+    if edge_type == "CoWifeOf":
+        if listed:
+            return source, target, edge_type, None
+        return source, target, edge_type, {"reason": "cowife_unlisted", "token": None}
+    if s == t:
+        return source, target, edge_type, {"reason": "same_entity", "token": None}
+    for name in (source, target):
+        for tok in _name_tokens(name):
+            if tok in role_words:
+                return source, target, edge_type, {"reason": "role_word", "token": tok}
+    if listed:
+        return source, target, "CoWifeOf", None
+    return source, target, edge_type, None
+
+
 # Default LLM config
 # WSL2 can't reach Windows localhost — use gateway IP to hit LM Studio
 # Override: CUSTOM_LLM_BASE_URL env var
@@ -136,6 +238,9 @@ class ExtractionResult:
     relationships: list[ExtractedRelationship]
     raw_response: str  # Preserved for debugging
     masked_blocks: int = 0  # Quoted blocks the model was not shown (quote_mask)
+    # Edges the spouse guard refused: source, target, raw_source, raw_target,
+    # edge_type, fact, reason, token. The graph layer logs them with the row id.
+    refusals: list[dict] = field(default_factory=list)
 
 
 # =============================================================================
@@ -173,6 +278,9 @@ class EntityExtractor:
         ).rstrip("/")
         self._model = llm_model or os.environ.get("CUSTOM_LLM_MODEL", _DEFAULT_MODEL)
         self._facets = _load_facets()
+        self._cowives = _load_cowives()
+        self._role_words = _load_role_words()
+        self._refusals: list[dict] = []
 
     # ------------------------------------------------------------------
     # Public API
@@ -250,6 +358,7 @@ class EntityExtractor:
             relationships=relationships,
             raw_response=raw,
             masked_blocks=n_masked,
+            refusals=list(self._refusals),
         )
 
     # ------------------------------------------------------------------
@@ -437,6 +546,7 @@ Common edge types: Loves, CaresFor, CollaboratesWith, WorksOn, LivesIn, Believes
         # Validate relationships
         raw_relationships = parsed.get("relationships") or []
         relationships: list[ExtractedRelationship] = []
+        self._refusals = []
 
         for item in raw_relationships:
             if not isinstance(item, dict):
@@ -486,6 +596,25 @@ Common edge types: Loves, CaresFor, CollaboratesWith, WorksOn, LivesIn, Believes
                 logger.debug(
                     "Rejected relationship (FacetOf outside the facet list): %r -> %r",
                     norm_source, norm_target,
+                )
+                continue
+
+            # Marriage edges only: nobody is their own spouse, a role word is
+            # not a person, and two listed co-wives are CoWifeOf.
+            norm_source, norm_target, edge_type, refusal = guard_spouse_edge(
+                norm_source, norm_target, edge_type, self._cowives, self._role_words
+            )
+            if refusal is not None:
+                refusal.update(
+                    source=norm_source, target=norm_target,
+                    raw_source=source, raw_target=target,
+                    edge_type=edge_type, fact=fact,
+                )
+                self._refusals.append(refusal)
+                logger.warning(
+                    "SPOUSE GUARD refused %r -[%s]-> %r (%s%s)",
+                    norm_source, edge_type, norm_target, refusal["reason"],
+                    f": {refusal['token']}" if refusal["token"] else "",
                 )
                 continue
 
@@ -635,8 +764,9 @@ def _format_edge_type_summary() -> str:
     """Build a compact summary of valid entity-pair → edge-type mappings for the prompt."""
     lines = []
     for (src, tgt), edges in EDGE_TYPE_MAP.items():
-        # FacetOf is written only by the facet guard, never offered to the model.
-        offered = [e for e in edges if e != "FacetOf"]
+        # FacetOf and CoWifeOf are written only by the guards, never offered
+        # to the model.
+        offered = [e for e in edges if e not in ("FacetOf", "CoWifeOf")]
         lines.append(f"  {src} → {tgt}: {', '.join(offered)}")
     return "\n".join(lines)
 

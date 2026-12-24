@@ -161,6 +161,19 @@ class FacetOf(BaseModel):
     pass
 
 
+
+class CoWifeOf(BaseModel):
+    """
+    Two people married to the same person and not to each other, who may
+    call each other "sister-wife".
+
+    Never offered to the extraction model. The spouse guard writes it when a
+    SpouseOf edge arrives between two people listed together in the untracked
+    co-wife file. The fact text is kept as the model wrote it.
+    """
+    pass
+
+
 class ParentOf(BaseModel):
     """
     Parent-child relationship.
@@ -534,6 +547,7 @@ EDGE_TYPES = {
     # Familial/Identity
     "SpouseOf": SpouseOf,
     "FacetOf": FacetOf,
+    "CoWifeOf": CoWifeOf,
     "ParentOf": ParentOf,
     "SiblingOf": SiblingOf,
     "CollaboratesWith": CollaboratesWith,
@@ -578,7 +592,7 @@ EDGE_TYPE_MAP = {
     # Person ↔ Person (bidirectional emotional)
     ("Person", "Person"): [
         "Loves", "CaresFor", "Trusts", "Admires", "ProtectsInstinctively",
-        "SpouseOf", "FacetOf", "ParentOf", "SiblingOf", "CollaboratesWith",
+        "SpouseOf", "FacetOf", "CoWifeOf", "ParentOf", "SiblingOf", "CollaboratesWith",
     ],
 
     # Person ↔ Symbol (person interacts with meaningful objects)
