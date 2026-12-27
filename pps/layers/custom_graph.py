@@ -822,6 +822,30 @@ def _log_refusals(refusals, src_msg_id, entity_name, channel, path=None) -> None
         logger.warning("CustomGraphLayer: refusal log write failed: %s: %s", type(exc).__name__, exc)
 
 
+def _log_merge(resolved, raw_name, src_msg_id, entity_name, channel, refusal_path=None) -> None:
+    """Append one JSON line for a node merged on embedding similarity (#441):
+    the name as extracted, the node it went to, the score and the row id.
+    Written to graph_merges.jsonl beside the refusal log. Never raises."""
+    logger.info(
+        "CustomGraphLayer.store: row %s: embedding merge '%s' -> '%s' (%s, %.3f)",
+        src_msg_id, raw_name, resolved.canonical_name, resolved.entity_type, resolved.confidence,
+    )
+    try:
+        base = refusal_path or _refusal_log_path(entity_name)
+        if base is None:
+            return
+        path = os.path.join(os.path.dirname(base), "graph_merges.jsonl")
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({
+                "logged_at": now, "source_msg_id": src_msg_id, "channel": channel,
+                "extracted": raw_name, "merged_into": resolved.canonical_name,
+                "entity_type": resolved.entity_type, "similarity": round(float(resolved.confidence), 4),
+            }, ensure_ascii=False) + "\n")
+    except Exception as exc:
+        logger.warning("CustomGraphLayer: merge log write failed: %s: %s", type(exc).__name__, exc)
+
+
 class CustomGraphLayer(PatternLayer):
     """
     Custom knowledge graph layer replacing Graphiti.
@@ -984,6 +1008,11 @@ class CustomGraphLayer(PatternLayer):
                     entity_type=entity.entity_type,
                     attributes=entity.attributes,
                 )
+                if resolved.match_signal == "embedding":
+                    _log_merge(
+                        resolved, entity.name, src_msg_id, entity_name, channel,
+                        refusal_path=getattr(self, "_refusal_log_path", None),
+                    )
                 embedding = embedder.embed_entity(resolved.canonical_name, summary="")
                 node_uuid = resolved.existing_uuid or str(uuid.uuid4())
 

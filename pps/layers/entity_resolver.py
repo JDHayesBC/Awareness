@@ -15,6 +15,7 @@ Signals (in priority order):
   4. Below threshold → create new entity
 """
 
+import re
 import os
 import logging
 from dataclasses import dataclass
@@ -25,6 +26,18 @@ logger = logging.getLogger(__name__)
 # Similarity threshold for embedding-based dedup.
 # Tuned for all-MiniLM-L6-v2 (384-dim). May need adjustment for other models.
 SIMILARITY_THRESHOLD = 0.85
+
+_DIGIT_RUNS = re.compile(r"\d+")
+
+
+def digits_differ(a: str, b: str) -> bool:
+    """True when both names carry digits and the digit runs are not the same.
+
+    Names that differ only in a number ("#3773" and "#3777", "Qwen3" and
+    "Qwen4") embed almost identically and are different things, so they are
+    never merged on embedding similarity (#441)."""
+    da, db = _DIGIT_RUNS.findall(a or ""), _DIGIT_RUNS.findall(b or "")
+    return bool(da) and bool(db) and da != db
 
 
 def _get_entity_name() -> str:
@@ -573,6 +586,8 @@ class EntityResolver:
         for row in records:
             existing_embedding = row.get("embedding")
             if not existing_embedding:
+                continue
+            if digits_differ(name, row["name"]):
                 continue
             sim = self._embedder.similarity(query_embedding, list(existing_embedding))
             if sim > best_sim:
