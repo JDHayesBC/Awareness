@@ -132,6 +132,7 @@ ON MATCH SET
         ELSE coalesce(r.source_msg_ids, []) + $src_msg_id
     END,
     r.mention_count = coalesce(r.mention_count, 0) + 1
+RETURN r.uuid AS uuid
 """
 
 _FULLTEXT_ENTITIES = """
@@ -972,6 +973,10 @@ class CustomGraphLayer(PatternLayer):
         # Track which canonical names were successfully written
         written_names: set[str] = set()
 
+        # Extracted name -> canonical name of the node just written, so the edge
+        # loop attaches to that same node (#440).
+        resolved_names: dict[str, str] = {}
+
         for entity in result.entities:
             try:
                 resolved = await resolver.resolve(
@@ -994,6 +999,9 @@ class CustomGraphLayer(PatternLayer):
                     src_msg_id=src_msg_id,
                 )
                 written_names.add(resolved.canonical_name)
+                resolved_names.setdefault(
+                    entity.name.strip().lower(), resolved.canonical_name
+                )
                 logger.debug(
                     "Stored entity: '%s' (%s) [%s]",
                     resolved.canonical_name,
@@ -1008,22 +1016,28 @@ class CustomGraphLayer(PatternLayer):
                 )
 
         # 4. Write edges (only when both endpoints exist in the graph)
+        skipped_edges = 0
         for rel in result.relationships:
             try:
-                # Resolve source and target to canonical names so we can look them up
-                resolved_src = await resolver.resolve(
-                    name=rel.source_name, entity_type="Person"
-                )
-                resolved_tgt = await resolver.resolve(
-                    name=rel.target_name, entity_type="Person"
-                )
-                src_name = resolved_src.canonical_name
-                tgt_name = resolved_tgt.canonical_name
+                # Use the name the node loop settled on. Resolving again as a
+                # "Person" can land on a different name for a Place, Concept or
+                # TechnicalArtifact (#440). Only a name with no node in this
+                # batch is resolved here.
+                src_name = resolved_names.get(rel.source_name.strip().lower())
+                if src_name is None:
+                    src_name = (await resolver.resolve(
+                        name=rel.source_name, entity_type="Person"
+                    )).canonical_name
+                tgt_name = resolved_names.get(rel.target_name.strip().lower())
+                if tgt_name is None:
+                    tgt_name = (await resolver.resolve(
+                        name=rel.target_name, entity_type="Person"
+                    )).canonical_name
 
                 embedding = embedder.embed_edge(rel.fact_text)
                 fhash = _fact_hash(rel.fact_text)
 
-                driver.execute_query(
+                records, _, _ = driver.execute_query(
                     _MERGE_EDGE,
                     source_name=src_name,
                     target_name=tgt_name,
@@ -1036,6 +1050,16 @@ class CustomGraphLayer(PatternLayer):
                     msg_ts=msg_timestamp,
                     src_msg_id=src_msg_id,
                 )
+                if not records:
+                    # A MATCH that finds no node raises nothing: it returns no
+                    # rows and writes no edge.
+                    skipped_edges += 1
+                    logger.debug(
+                        "CustomGraphLayer.store: no node for edge '%s'->'%s'",
+                        src_name,
+                        tgt_name,
+                    )
+                    continue
                 logger.debug(
                     "Stored edge: '%s' -[%s]-> '%s'",
                     src_name,
@@ -1043,15 +1067,21 @@ class CustomGraphLayer(PatternLayer):
                     tgt_name,
                 )
             except Exception as exc:
-                # Missing source/target node is the most common failure here.
-                # Log at debug — it's expected when extraction produces a
-                # relationship whose entities were filtered out during validation.
-                logger.debug(
-                    "CustomGraphLayer.store: skipped edge '%s'->'%s': %s",
+                skipped_edges += 1
+                logger.warning(
+                    "CustomGraphLayer.store: failed to write edge '%s'->'%s': %s",
                     rel.source_name,
                     rel.target_name,
                     exc,
                 )
+
+        if skipped_edges:
+            logger.info(
+                "CustomGraphLayer.store: row %s: %d of %d edge(s) not written",
+                src_msg_id,
+                skipped_edges,
+                len(result.relationships),
+            )
 
         return bool(written_names)
 
