@@ -19,7 +19,7 @@ stdlib only. format_duck_line never raises.
 """
 from __future__ import annotations
 
-import json, os, sys, time
+import json, math, os, sys, time
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +27,7 @@ DEFAULT_STATE = PROJECT_ROOT / "work" / "microduck" / "run" / "state.json"
 BLIND_AFTER_S = 5.0
 SENSE_STALE_S = 5.0
 MAX_CHARS = 350
+CREPT_SAY_M, CREPT_SAY_RAD = 0.03, 0.09   # 3 cm or about 5 degrees from where still began
 
 
 def state_path() -> Path:
@@ -146,6 +147,17 @@ def _format(entity: str, now: float, path: Path) -> str:
         if mv is False:  # "still" is the feet; the head idles on its own and the camera moves with it
             state = "feet still"
         s = f"{posture}, {state} {_dur(b.get('for_s', 0) + age)}" if mv is not None else f"{posture}, {state}"
+        if mv is False:
+            # "Still" is a one-second test, and a slow slide passes it (14 cm in five minutes on 12-12).
+            # The state file carries how far the trunk has come since still began; say it once it matters.
+            crept = []
+            cm, cr = b.get("crept_m"), b.get("crept_rad")
+            if isinstance(cm, (int, float)) and cm >= CREPT_SAY_M:
+                crept.append(f"{cm * 100:.0f} cm")
+            if isinstance(cr, (int, float)) and abs(cr) >= CREPT_SAY_RAD:
+                crept.append(f"{abs(math.degrees(cr)):.0f}° {_side(cr)}")
+            if crept:
+                s += f" but crept {', '.join(crept)} since"
         if b.get("head_moving"):
             s += ", head moving"
         elif b.get("head_moving") is False and mv is False:

@@ -103,3 +103,25 @@ def test_formatter_never_raises(tmp_path):
 def test_line_is_capped(tmp_path):
     line = _line(tmp_path, _state(source="x" * 600))
     assert len(line) <= duck_line.MAX_CHARS
+
+
+def test_slow_creep_is_said_once_it_matters(tmp_path):
+    st = _state()
+    st["body"].update(crept_m=0.148, crept_rad=0.257, for_s=299.0)   # the 12-12 standing run, replayed
+    out = _line(tmp_path, st)
+    assert "feet still" in out and "but crept 15 cm, 15° left since" in out
+
+
+def test_small_or_missing_creep_says_nothing(tmp_path):
+    st = _state()
+    st["body"].update(crept_m=0.012, crept_rad=-0.02)
+    assert "crept" not in _line(tmp_path, st)
+    assert "crept" not in _line(tmp_path, _state())          # an older writer without the keys
+    st["body"].update(crept_m=None, crept_rad=None)
+    assert "crept" not in _line(tmp_path, st)
+
+
+def test_turn_alone_is_said_with_its_side(tmp_path):
+    st = _state()
+    st["body"].update(crept_m=0.005, crept_rad=-0.12)
+    assert "but crept 7° right since" in _line(tmp_path, st)
