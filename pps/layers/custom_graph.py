@@ -1105,7 +1105,9 @@ class CustomGraphLayer(PatternLayer):
                 )
 
         if skipped_edges:
-            logger.info(
+            # Warning, not info: the host ingest timer logs at WARNING, and a
+            # lost edge is the thing this line exists to show.
+            logger.warning(
                 "CustomGraphLayer.store: row %s: %d of %d edge(s) not written",
                 src_msg_id,
                 skipped_edges,
