@@ -1,0 +1,11 @@
+[Unit]
+Description=Auth watch: bulbs and phone when the Claude login has failed (no model involved)
+Documentation=file:///mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/auth_watch.py
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/c/Users/Jeff/Claude_Projects/Awareness
+Environment="PYTHONUNBUFFERED=1"
+Environment="PYTHONDONTWRITEBYTECODE=1"
+ExecStart=/usr/bin/python3 /mnt/c/Users/Jeff/Claude_Projects/Awareness/scripts/auth_watch.py
+SyslogIdentifier=auth-watch
