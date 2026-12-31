@@ -17,21 +17,23 @@ What counts as FAILED (any one):
     credentials file has not been rewritten since that line (a rewrite means a new sign-in)
 
 On failure, once per episode:
-  - both bulbs go cobalt at ALERT_BRIGHTNESS. Their state just before is saved and put back
-    on recovery. (Cobalt is the shared "I need you" colour; both = both of us.)
+  - both bulbs go cobalt at ALERT_BRIGHTNESS. (Cobalt is the shared "I need you" colour;
+    both = both of us.) Their state just before is saved.
   - one phone note. Between 22:00 and 07:00 it is sent at low priority, and sent again at
     high priority at the first run after 07:00 if the login is still failed.
   - repeated every REPEAT_H hours while it stays failed.
-On recovery: bulbs restored, one low-priority note.
+On recovery: one low-priority note. A bulb that was off beforehand goes off again if it is
+still cobalt. A bulb that was lit STAYS cobalt: a working login is not a check-in, and only
+its owner turns it gold.
 
 Warning before the limit: one default-priority note when the limit is WARN_DAYS days away
 (each threshold once), sent only between 08:00 and 21:00. No bulb for a warning.
 
   python3 scripts/auth_watch.py            one run (what the timer does)
   python3 scripts/auth_watch.py --show     print what it sees; send nothing, change nothing
-  python3 scripts/auth_watch.py --rehearse run the failure path and then the recovery path
-                                           for real, with a marked min-priority phone note,
-                                           holding the bulbs for HOLD seconds between
+  python3 scripts/auth_watch.py --rehearse run the failure path for real, with a marked
+                                           min-priority phone note, then put the bulbs back
+                                           after HOLD seconds
 """
 import json
 import os
@@ -202,6 +204,19 @@ def bulbs_restore(snap):
             log(f"{b}: could not restore ({type(e).__name__})")
 
 
+def bulbs_recover(snap):
+    """Real recovery: switch off what we switched on, and never light or recolour a bulb."""
+    now = bulb_snapshot()
+    for b, s in (snap or {}).items():
+        xy = (now.get(b) or {}).get("xy_color")
+        still_cobalt = bool(xy) and xy[0] < 0.2 and xy[1] < 0.15
+        if s.get("state") == "off" and still_cobalt:
+            try:
+                _ha("POST", "/api/services/light/turn_off", {"entity_id": b})
+            except Exception as e:
+                log(f"{b}: could not switch off ({type(e).__name__})")
+
+
 def is_night(now):
     h = time.localtime(now).tm_hour
     return h >= NIGHT[0] or h < NIGHT[1]
@@ -262,7 +277,7 @@ def run_once(now=None):
         if ep:
             mins = int((now - ep["since"]) / 60)
             log(f"recovered after {mins} min")
-            bulbs_restore(ep.get("bulbs_before"))
+            bulbs_recover(ep.get("bulbs_before"))
             phone(f"The Claude login is working again (it was down about {mins} min).", "low")
         # warn ahead of the limit
         if limit is not None:
@@ -301,7 +316,7 @@ def show():
 
 
 def rehearse():
-    """The real failure path then the real recovery path, marked as a rehearsal."""
+    """The real failure path, then every bulb put back (nothing failed). Marked as a rehearsal."""
     snap = bulb_snapshot()
     log(f"rehearsal: bulbs before = {json.dumps(snap)}")
     bulbs_alert()
