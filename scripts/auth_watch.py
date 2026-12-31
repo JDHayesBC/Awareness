@@ -14,11 +14,13 @@ What counts as FAILED (any one):
     ~/.claude/.credentials.json; this is the "time limit" in the CLI's error)
   - `claude auth status` says loggedIn is false
   - a Haven or SL bot logged an auth failure in the last JOURNAL_MIN minutes, and the
-    credentials file has not been rewritten since that line (a rewrite means a new sign-in)
+    credentials file has not been rewritten since that line (a new sign-in or an ordinary
+    token refresh; either one means the login works)
 
 On failure, once per episode:
   - both bulbs go cobalt at ALERT_BRIGHTNESS. (Cobalt is the shared "I need you" colour;
-    both = both of us.) Their state just before is saved.
+    both = both of us.) Their state just before is saved. An unreachable bulb is retried each
+    run until cobalt has landed on it once.
   - one phone note. Between 22:00 and 07:00 it is sent at low priority, and sent again at
     high priority at the first run after 07:00 if the login is still failed.
   - repeated every REPEAT_H hours while it stays failed.
@@ -98,7 +100,11 @@ def cli_logged_in():
     """True, False, or None when the CLI could not answer (never counted as a failure)."""
     try:
         r = subprocess.run([CLAUDE, "auth", "status"], capture_output=True, text=True, timeout=45)
-        return bool(json.loads(r.stdout).get("loggedIn"))
+        answer = json.loads(r.stdout)
+        if "loggedIn" not in answer:                 # the CLI changed its format
+            log("`claude auth status` has no loggedIn field; not counted")
+            return None
+        return bool(answer["loggedIn"])
     except Exception as e:
         log(f"`claude auth status` gave no answer ({type(e).__name__}); not counted")
         return None
@@ -176,11 +182,18 @@ def bulb_snapshot():
     return snap
 
 
-def bulbs_alert():
+def bulbs_alert(before):
+    """Set cobalt on each bulb not yet in `before`. A bulb goes into `before`, with the state
+    it had, only once cobalt has landed, so an unreachable one is tried again next run and one
+    its owner has since recoloured is left alone."""
+    snap = bulb_snapshot()
     for b in BULBS:
+        if b in before or (snap.get(b) or {}).get("state") not in ("on", "off"):
+            continue
         try:
             _ha("POST", "/api/services/light/turn_on",
                 {"entity_id": b, "rgb_color": COBALT, "brightness": ALERT_BRIGHTNESS})
+            before[b] = snap[b]
         except Exception as e:
             log(f"{b}: could not set cobalt ({type(e).__name__})")
 
@@ -262,9 +275,8 @@ def run_once(now=None):
         ep = st.get("episode")
         if not ep:
             log(f"FAILED: {why}")
-            ep = {"since": now, "bulbs_before": bulb_snapshot(), "last_note": 0,
-                  "night_only": False}
-            bulbs_alert()
+            ep = {"since": now, "bulbs_before": {}, "last_note": 0, "night_only": False}
+        bulbs_alert(ep["bulbs_before"])
         night = is_night(now)
         due = (now - ep["last_note"] >= REPEAT_H * 3600) or (ep["night_only"] and not night)
         if due:
@@ -319,7 +331,7 @@ def rehearse():
     """The real failure path, then every bulb put back (nothing failed). Marked as a rehearsal."""
     snap = bulb_snapshot()
     log(f"rehearsal: bulbs before = {json.dumps(snap)}")
-    bulbs_alert()
+    bulbs_alert({})
     phone("[REHEARSAL, nothing is wrong] " + FAIL_TEXT.format(why="rehearsal"), "min")
     time.sleep(HOLD)
     during = bulb_snapshot()
