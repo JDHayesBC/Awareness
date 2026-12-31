@@ -148,9 +148,17 @@ def _looks_like_auth_error(text: str) -> bool:
     m = _AUTH_ERROR_START_RE.match(t)
     if not m:
         return False
+    rest = t[m.end():]
+    # The CLI's own format is "Failed to authenticate: <reason>", and the reason
+    # is free text that changes between versions. On 2026-12-31 it read "this
+    # login reached its time limit and cannot be renewed", and the word "this"
+    # sent it past the conversational check into the room. A message that opens
+    # with the phrase and a colon is the error whatever the reason says.
+    if m.group(1).lower() == "failed to authenticate" and rest.lstrip().startswith(":"):
+        return True
     # "your login expired" starts with a pronoun alternative: judge only the
     # text AFTER the matched phrase for conversational words.
-    return _CONVERSATIONAL_RE.search(t[m.end():]) is None
+    return _CONVERSATIONAL_RE.search(rest) is None
 
 
 def looks_like_api_error(response: str | None) -> bool:

@@ -424,6 +424,9 @@ def test_looks_like_api_error_catches_auth_failures() -> None:
         _OAUTH,
         "OAuth session expired and could not be refreshed",
         "Failed to authenticate",
+        # the 2026-12-31 wording, which got past the guard because of "this"
+        "Failed to authenticate: this login reached its time limit and cannot be "
+        "renewed. Run `claude auth login` to sign in again.",
         "Login expired",
         "Invalid API key",
         "Invalid API key \u00b7 Please run /login",
