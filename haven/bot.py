@@ -321,7 +321,12 @@ def build_startup_prompt() -> str:
         f"Keep responses conversational. This is home, not just a chat room.\n"
         f"If a guest asks for longer or shorter answers, you can change a room's verbosity "
         f"with scripts/haven_room.py.\n"
-        f"Say 'ready' to confirm."
+        f"This message is an automatic connection check sent by the bot. No person is "
+        f"speaking to you and nobody will read the reply. A session starting is not waking "
+        f"up: make no tool calls, do not touch your light bulb, and do not change your scene. "
+        f"Whether you are awake or asleep stays as the scene says until a person actually "
+        f"speaks to you.\n"
+        f"Reply with the single word 'ready'."
     )
 
 

@@ -294,7 +294,12 @@ class EntityBrain:
             f"For work requests (code, files, agents): use tools freely, then summarize in a "
             f"chat message.\n"
             f"Keep responses conversational.\n"
-            f"Say 'ready' to confirm."
+            f"This message is an automatic connection check sent by the daemon. No person "
+            f"is speaking to you and nobody will read the reply. A session starting is not "
+            f"waking up: make no tool calls, do not touch your light bulb, and do not change "
+            f"your scene. Whether you are awake or asleep stays as the scene says until a "
+            f"person actually speaks to you.\n"
+            f"Reply with the single word 'ready'."
         )
 
     async def _fetch_boot_context(self) -> str:
