@@ -304,14 +304,19 @@ def test_auth_exempt_tools_contains_expected():
     expected_tools = {
         "pps_health",
         "tech_search",
-        "tech_ingest",
         "tech_list",
-        "tech_delete",
         "pps_regenerate_token",
     }
 
     for tool in expected_tools:
         assert tool in AUTH_EXEMPT_TOOLS, f"{tool} should be in AUTH_EXEMPT_TOOLS"
+
+
+def test_auth_exempt_tools_excludes_tech_writes():
+    """tech_ingest and tech_delete write to the shared store, so they need a
+    token (a24da4b, 2026-12-11)."""
+    for tool in ("tech_ingest", "tech_delete"):
+        assert tool not in AUTH_EXEMPT_TOOLS, f"{tool} must require auth"
 
 
 def test_auth_exempt_tools_excludes_entity_specific():

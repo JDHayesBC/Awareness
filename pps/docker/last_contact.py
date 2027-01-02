@@ -42,6 +42,7 @@ HARNESS_PROMPT_PREFIXES = (
     "[heartbeat",
     "heartbeat (",
     "[night-watch",
+    "[boot] automatic start",  # boot_start_entities.sh opening line, typed by a script
     "[you are in second life",
     "[identity wall",
     "[haven messages",
