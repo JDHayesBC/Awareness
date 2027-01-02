@@ -12,6 +12,7 @@ This allows the PPS to run in Docker while Claude Code connects via HTTP.
 
 import asyncio
 import json
+import logging
 import os
 import re
 import sys
@@ -290,14 +291,62 @@ class TokenOnlyRequest(BaseModel):
     token: str = ""
 
 
-def _refuse_token_in_url(request: Request):
-    """400 if a GET carries a `token` query parameter, else None.
+_TOKEN_IN_URL_RE = re.compile(r"((?:^|[?&\s])token=)[^&\s\"']*", re.IGNORECASE)
 
-    The access log records every URL, so a token sent this way is already
-    written to the log by the time we refuse it. The refusal makes the caller
-    fail loudly, so it gets fixed and does not keep leaking.
+
+def _redact_token_in_url(text: str) -> str:
+    """Replace the value of a `token` query parameter with [redacted]."""
+    return _TOKEN_IN_URL_RE.sub(r"\1[redacted]", text)
+
+
+def _params_without_token(query_params) -> dict:
+    """Query parameters as a dict, with any `token` value replaced."""
+    return {
+        k: ("[redacted]" if k.lower() == "token" else v)
+        for k, v in dict(query_params).items()
+    }
+
+
+class _RedactTokenInAccessLog(logging.Filter):
+    """Keep a token sent in the URL out of uvicorn's access log.
+
+    uvicorn logs the full request line, query string included. This rewrites
+    the record before any handler formats it. It never drops a record.
     """
-    if "token" in request.query_params:
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            if isinstance(record.args, tuple):
+                record.args = tuple(
+                    _redact_token_in_url(a) if isinstance(a, str) else a
+                    for a in record.args
+                )
+            if isinstance(record.msg, str):
+                record.msg = _redact_token_in_url(record.msg)
+        except Exception:
+            pass
+        return True
+
+
+def _install_access_log_redaction() -> None:
+    """Attach the redaction filter to uvicorn's access logger, once."""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _RedactTokenInAccessLog) for f in access.filters):
+        access.addFilter(_RedactTokenInAccessLog())
+
+
+_install_access_log_redaction()
+
+
+def _refuse_token_in_url(request: Request):
+    """400 if a request carries a `token` query parameter, else None.
+
+    Called from the tracing middleware for every route and every method, so
+    the caller fails loudly and gets fixed. The access log and the call trace
+    redact the value separately (see _RedactTokenInAccessLog and
+    _params_without_token), so a refused token is not written down either.
+    """
+    if any(k.lower() == "token" for k in request.query_params.keys()):
         return JSONResponse(
             status_code=400,
             content={"error": "Do not send the token in the URL. POST it in the JSON body."},
@@ -1378,6 +1427,11 @@ async def trace_requests(request: Request, call_next):
     status_code = 200
 
     try:
+        # A token in the URL is refused on every route and method.
+        refusal = _refuse_token_in_url(request)
+        if refusal is not None:
+            status_code = refusal.status_code
+            return refusal
         response = await call_next(request)
         status_code = response.status_code
         return response
@@ -1393,7 +1447,7 @@ async def trace_requests(request: Request, call_next):
         endpoint = f"{request.method} {request.url.path}"
 
         # Summarize query params if present
-        params_summary = str(dict(request.query_params))[:200] if request.query_params else ""
+        params_summary = str(_params_without_token(request.query_params))[:200] if request.query_params else ""
 
         # Result summary based on status code
         result_summary = f"status_{status_code}"
